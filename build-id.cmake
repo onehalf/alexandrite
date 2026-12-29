@@ -1,0 +1,15 @@
+# Writes the build ID of the Notepad++ program for themes.cpp
+if("${HEADER}" IS_NEWER_THAN "${PROGRAM}")
+  message(FATAL_ERROR "Notepad++ is older than its source. Build it first.")
+endif()
+# dialogBehind() in themes.cpp relies on this
+file(READ ${DIALOG} source)
+string(REPLACE "\r" "" source "${source}")
+if(NOT source MATCHES "class NppDialogWidget : public QDialog\n" OR NOT source MATCHES "private:\n\tStaticDialog\\* _owner;\n}")
+  message(FATAL_ERROR "NppDialogWidget in StaticDialog.cpp has changed: check dialogBehind() in themes.cpp")
+endif()
+execute_process(COMMAND readelf -n ${PROGRAM} OUTPUT_VARIABLE notes COMMAND_ERROR_IS_FATAL ANY)
+if(NOT notes MATCHES "Build ID: ([0-9a-f]+)")
+  message(FATAL_ERROR "${PROGRAM} has no build ID")
+endif()
+file(WRITE ${OUTPUT} "#define NPP_BUILD_ID \"${CMAKE_MATCH_1}\"\n")

@@ -1,0 +1,1003 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Qt style plugin: Fusion, but Notepad++'s document tabs look like CudaText's (theme "ebony").
+// Loaded by QT_STYLE_OVERRIDE=alexandrite and QT_PLUGIN_PATH; needs no change in Notepad++.
+// Shapes follow CudaText's attabs.pas. The colours come from the background of the editor, in the steps that
+// ebony.cuda-theme-ui has from its own (#202020), so that theme gives exactly CudaText's tabs.
+
+#include <QApplication>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QCoreApplication>
+#include <QDir>
+#include <QFileInfo>
+#include <QFontDatabase>
+#include <QGridLayout>
+#include <QHBoxLayout>
+#include <QHash>
+#include <QHoverEvent>
+#include <QContextMenuEvent>
+#include <QDialog>
+#include <QMenu>
+#include <QPointer>
+#include <QPointingDevice>
+#include <QWheelEvent>
+#include <QIcon>
+#include <QImage>
+#include <QLabel>
+#include <QListView>
+#include <QMainWindow>
+#include <QMenuBar>
+#include <QMouseEvent>
+#include <QPainter>
+#include <QProxyStyle>
+#include <QScrollBar>
+#include <QSettings>
+#include <QStandardItemModel>
+#include <QStandardPaths>
+#include <QStyleOption>
+#include <QStylePlugin>
+#include <QTabBar>
+#include <QTimer>
+#include <QToolBar>
+#include <QToolButton>
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <typeinfo>
+
+#include <dlfcn.h>
+
+namespace
+{
+	// Logical pixels
+	constexpr int tabWidth = 170;   // CudaText's default; 212 device pixels at 120 dpi
+	constexpr int tabHeight = 26;
+	constexpr int padding = 6;
+	constexpr int closeSize = 14;
+	constexpr int closeInset = 3;   // from the edge of the X's square to the X itself
+	constexpr int closeCentre = 9;  // from the right edge of the tab
+	constexpr int iconSize = 14;
+	constexpr int stripHeight = 4;
+
+	const QColor cXBackOver(0xB2, 0x47, 0x47);
+	const QColor cXBorderOver(0x5B, 0x24, 0x24);
+	const QColor cXMarkOver(0xD0, 0xD0, 0xD0);
+
+	// The document tabs only: docked panels and dialogs keep the normal style
+	const QTabBar* docBar(const QWidget* widget)
+	{
+		const auto* bar = qobject_cast<const QTabBar*>(widget);
+		if (!bar || !std::strstr(typeid(*bar).name(), "DocumentTabBar") || bar->shape() != QTabBar::RoundedNorth)
+			return nullptr;
+		return bar;
+	}
+
+	// Notepad++ exports its functions for its plugins. If an update renames one, only what it gives is lost.
+	template <typename Function>
+	Function* exported(const char* name)
+	{
+		return reinterpret_cast<Function*>(dlsym(RTLD_DEFAULT, name));
+	}
+
+	// From Notepad_plus_msgs.h
+	constexpr unsigned int NPPMSG = 0x0400 + 1000;
+	constexpr unsigned int NPPM_ACTIVATEDOC = NPPMSG + 28;
+	constexpr unsigned int NPPM_GETCURRENTVIEW = NPPMSG + 88;
+	constexpr unsigned int NPPM_GETEDITORDEFAULTBACKGROUNDCOLOR = NPPMSG + 91;
+	constexpr unsigned int NPPM_ISDARKMODEENABLED = NPPMSG + 107;
+	constexpr unsigned int NPPM_GETTABCOLORID = NPPMSG + 114;
+
+	long askNpp(unsigned int message, unsigned long wParam, long lParam, long fallback)
+	{
+		static const auto send = exported<long(QWidget*, unsigned int, unsigned long, long)>("_Z11SendMessageP7QWidgetjml");
+		static const auto mainWindow = exported<QWidget*()>("_Z13nppMainWindowv");
+		QWidget* window = (send && mainWindow) ? mainWindow() : nullptr;
+		return window ? send(window, message, wParam, lParam) : fallback;
+	}
+
+	QColor fromColorref(unsigned int c) { return QColor(c & 0xFF, (c >> 8) & 0xFF, (c >> 16) & 0xFF); }
+
+	// View > Tab > Apply Color, in the shade that the menu shows. Invalid if the tab has none.
+	QColor stripColour(const QTabBar* bar, int index)
+	{
+		static const auto parameters = exported<void*()>("_ZN13NppParameters18getInstancePointerEv");
+		static const auto tabColour = exported<unsigned int(void*, int, bool, bool)>("_ZN13NppParameters21getIndividualTabColorEibb");
+		if (!parameters || !tabColour || index < 0)
+			return {};
+		const int view = bar->objectName() == QLatin1String("subTabBar") ? 1 : 0;
+		const int id = static_cast<int>(askNpp(NPPM_GETTABCOLORID, view, index, -1));
+		if (id < 0)
+			return {};
+		return fromColorref(tabColour(parameters(), id, askNpp(NPPM_ISDARKMODEENABLED, 0, 0, 1) != 0, true));
+	}
+
+	qreal luminance(const QColor& c)
+	{
+		const auto linear = [](qreal v) { return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4); };
+		return 0.2126 * linear(c.redF()) + 0.7152 * linear(c.greenF()) + 0.0722 * linear(c.blueF());
+	}
+
+	qreal contrast(const QColor& a, const QColor& b)
+	{
+		const qreal la = luminance(a), lb = luminance(b);
+		return (std::max(la, lb) + 0.05) / (std::min(la, lb) + 0.05);
+	}
+
+	struct Colours
+	{
+		QColor back, active, passive, over, borderActive, borderPassive, text, modified, x, arrowOver;
+
+		explicit Colours(const QColor& editor) : active(editor)
+		{
+			const bool isDark = contrast(editor, Qt::white) >= contrast(editor, Qt::black);
+			// Towards the text colour: lighter on a dark background and darker on a light one
+			const auto step = [&](int by)
+			{
+				const int d = isDark ? by : -by;
+				return QColor(qBound(0, editor.red() + d, 255), qBound(0, editor.green() + d, 255), qBound(0, editor.blue() + d, 255));
+			};
+			back = step(0x10);
+			passive = step(0x18);
+			over = step(0x26);
+			borderActive = step(0x46);
+			borderPassive = isDark ? step(0x05) : step(0x30); // a lighter line would not show between light tabs
+
+			// Moves a colour towards white or black until it is readable on every tab
+			const auto readable = [&](QColor c, qreal wanted)
+			{
+				const int end = isDark ? 255 : 0;
+				for (int i = 0; i < 40 && std::min(contrast(c, active), contrast(c, passive)) < wanted; ++i)
+				{
+					const auto closer = [end](int v) { return v + (end - v) / 10 + (end > v ? 1 : end < v ? -1 : 0); };
+					c = QColor(closer(c.red()), closer(c.green()), closer(c.blue()));
+				}
+				return c;
+			};
+			// Ebony itself has 4.1, 3.7 and 3.0. Dark text on a light tab needs more.
+			text = readable(isDark ? QColor(0x99, 0x99, 0x99) : QColor(0x40, 0x40, 0x40), isDark ? 4.1 : 5.5);
+			// On a middling background, enough for reading would leave it black, like the rest
+			modified = readable(QColor(0xE5, 0x71, 0x24), isDark ? 3.7 : std::min(4.5, contrast(passive, Qt::black) / 2));
+			x = readable(QColor(0x80, 0x80, 0x80), isDark ? 2.9 : 3.5);
+			arrowOver = isDark ? QColor(0xD0, 0xD0, 0xD0) : QColor(0x20, 0x20, 0x20);
+		}
+	};
+
+	// Asked at every painting, so a change of the theme shows at once
+	const Colours& colours()
+	{
+		static Colours current(QColor(0x20, 0x20, 0x20));
+		const QColor editor = fromColorref(static_cast<unsigned int>(askNpp(NPPM_GETEDITORDEFAULTBACKGROUNDCOLOR, 0, 0, 0x202020)));
+		if (editor != current.active)
+			current = Colours(editor);
+		return current;
+	}
+
+	// Notepad++ tints the whole tab after the style has painted it. This leaves that out: the strip shows the colour.
+	struct PlainTabBar : QTabBar
+	{
+		static void paint(QTabBar* bar, QPaintEvent* event) { static_cast<PlainTabBar*>(bar)->QTabBar::paintEvent(event); }
+		static void wheel(QTabBar* bar, QWheelEvent* event) { static_cast<PlainTabBar*>(bar)->QTabBar::wheelEvent(event); }
+	};
+
+	// The tab whose menu is open, if that is not the active one
+	constexpr char menuTabProperty[] = "alexandriteMenuTab";
+
+	// The bar of a view (0 main, 1 sub), if it is on screen
+	QTabBar* barOfView(const QWidget* window, int view)
+	{
+		const QList<QTabBar*> bars = window->findChildren<QTabBar*>();
+		for (QTabBar* bar : bars)
+		{
+			if (docBar(bar) && bar->isVisible() && (bar->objectName() == QLatin1String("subTabBar") ? 1 : 0) == view)
+				return bar;
+		}
+		return nullptr;
+	}
+
+	// A file in the settings folder of Notepad++: -settingsDir, or else the default one.
+	// "Settings on cloud" and doLocalConf.xml are not looked at.
+	QString settingsFile(const QString& name)
+	{
+		const QString flag = QStringLiteral("-settingsDir=");
+		for (const QString& arg : QCoreApplication::arguments())
+		{
+			if (arg.startsWith(flag))
+				return QDir(arg.mid(flag.size())).filePath(name);
+		}
+		return QDir(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation)).filePath(QStringLiteral("notepad++/") + name);
+	}
+
+	// A size in alexandrite.ini, or in an environment variable, which goes first. Read when Notepad++ starts.
+	int sizeSetting(const char* variable, const char* key, int fallback)
+	{
+		if (qEnvironmentVariableIsSet(variable))
+			return qEnvironmentVariableIntValue(variable);
+		return QSettings(settingsFile(QStringLiteral("alexandrite.ini")), QSettings::IniFormat).value(QLatin1String(key), fallback).toInt();
+	}
+
+	// Opens the menu of an inactive tab without showing its document. Notepad++ fills that menu in for the current document
+	// and its commands work on the current document. So the clicked one does become current, but only while the menu is
+	// being filled in and while a command runs, and the window is not repainted meanwhile.
+	class TabMenu final : public QObject
+	{
+	public:
+		static bool isWanted()
+		{
+			const QString file = settingsFile(QStringLiteral("alexandrite.ini"));
+			return !file.isEmpty() && !QSettings(file, QSettings::IniFormat).value(QStringLiteral("Tabs/rightClickSelects"), false).toBool();
+		}
+
+		static bool isOpen() { return _isOpen; }
+
+		static void open(QTabBar* bar, int tab, QContextMenuEvent* event)
+		{
+			_isOpen = true;
+			{
+				TabMenu menu(bar, tab);
+				menu.toClicked();
+				qApp->installEventFilter(&menu);
+				QCoreApplication::sendEvent(bar, event); // returns when the menu is closed and its command is done
+				qApp->removeEventFilter(&menu);
+				menu.toOriginal();
+				if (menu._bar)
+				{
+					menu._bar->setProperty(menuTabProperty, QVariant());
+					menu._bar->update();
+				}
+			}
+			_isOpen = false;
+		}
+
+		bool eventFilter(QObject* object, QEvent* event) override
+		{
+			if (event->type() == QEvent::Show && !_menu && qobject_cast<QMenu*>(object))
+			{
+				_menu = object;
+				toOriginal();
+				if (_bar)
+				{
+					_bar->setProperty(menuTabProperty, indexOf(_bar, _clicked));
+					_bar->update();
+				}
+			}
+			else if (event->type() == QEvent::Hide && object == _menu && !_isClosed) // Qt runs the command after this
+			{
+				_isClosed = true;
+				toClicked();
+			}
+			else if (event->type() == QEvent::Show && _isClosed && qobject_cast<QDialog*>(object))
+				thaw(); // a question about the clicked document: let it be seen
+			return false;
+		}
+
+	private:
+		struct View
+		{
+			QPointer<QTabBar> bar;
+			void* document = nullptr;
+			int scroll = 0;
+		};
+
+		TabMenu(QTabBar* bar, int tab) : _window(bar->window()), _bar(bar), _clicked(documentAt(bar, tab))
+		{
+			_view = static_cast<int>(askNpp(NPPM_GETCURRENTVIEW, 0, 0, 0));
+			for (int i = 0; i < 2; ++i)
+			{
+				_views[i].bar = barOfView(_window, i);
+				if (_views[i].bar)
+					_views[i].document = documentAt(_views[i].bar, _views[i].bar->currentIndex());
+			}
+		}
+		~TabMenu() override { thaw(); }
+
+		// Notepad++ keeps the document of each tab in its data
+		static void* documentAt(const QTabBar* bar, int tab) { return bar->tabData(tab).value<void*>(); }
+
+		static int indexOf(const QTabBar* bar, const void* document)
+		{
+			for (int i = 0; document && i < bar->count(); ++i)
+			{
+				if (documentAt(bar, i) == document)
+					return i;
+			}
+			return -1;
+		}
+
+		void toClicked()
+		{
+			const int tab = _bar ? indexOf(_bar, _clicked) : -1;
+			if (tab < 0)
+				return;
+			freeze();
+			for (View& view : _views)
+			{
+				if (view.bar)
+					view.scroll = view.bar->tabRect(0).left();
+			}
+			activate(_bar->objectName() == QLatin1String("subTabBar") ? 1 : 0, tab);
+			restoreScroll();
+		}
+
+		// A document that the command has closed or moved to the other view is not brought back
+		void toOriginal()
+		{
+			for (const int i : { 1 - _view, _view }) // the view that had the focus last
+			{
+				const View& view = _views[i];
+				const int tab = view.bar && view.bar->isVisibleTo(_window) ? indexOf(view.bar, view.document) : -1;
+				if (tab >= 0 && (tab != view.bar->currentIndex() || i == _view))
+					activate(i, tab);
+			}
+			restoreScroll();
+			thaw();
+		}
+
+		static void activate(int view, int tab) { askNpp(NPPM_ACTIVATEDOC, view, tab, 0); }
+
+		// Qt scrolls the bar to the tab that it activates. A touch pad's wheel event is the public way to an exact position.
+		void restoreScroll()
+		{
+			static const QPointingDevice device(QStringLiteral("alexandrite"), 1, QInputDevice::DeviceType::TouchPad, QPointingDevice::PointerType::Finger,
+				QInputDevice::Capability::Position | QInputDevice::Capability::Scroll | QInputDevice::Capability::PixelScroll, 1, 0);
+			for (const View& view : _views)
+			{
+				if (!view.bar || view.bar->count() == 0)
+					continue;
+				const int by = view.scroll - view.bar->tabRect(0).left();
+				if (by == 0)
+					continue;
+				QWheelEvent wheel(QPointF(1, 1), view.bar->mapToGlobal(QPointF(1, 1)), QPoint(by, 0), QPoint(by, 0), Qt::NoButton, Qt::NoModifier,
+					Qt::NoScrollPhase, false, Qt::MouseEventNotSynthesized, &device);
+				PlainTabBar::wheel(view.bar, &wheel);
+			}
+		}
+
+		void freeze()
+		{
+			if (!_isFrozen && _window)
+				_window->setUpdatesEnabled(false);
+			_isFrozen = true;
+		}
+		void thaw()
+		{
+			if (_isFrozen && _window)
+				_window->setUpdatesEnabled(true);
+			_isFrozen = false;
+		}
+
+		static inline bool _isOpen = false;
+		QPointer<QWidget> _window;
+		QPointer<QTabBar> _bar;
+		void* _clicked;
+		View _views[2];
+		int _view = 0;
+		QPointer<QObject> _menu;
+		bool _isClosed = false;
+		bool _isFrozen = false;
+	};
+
+	// Style Configurator: "Live preview" and "Monospaced only" under the font name.
+	// Notepad++ applies the current font of the box whenever the box says "activated", so a preview only has to do both.
+	class FontChooser final : public QObject
+	{
+		Q_OBJECT
+	public:
+		static void addTo(QComboBox* combo)
+		{
+			const QWidget* group = combo->parentWidget();
+			auto* grid = group ? qobject_cast<QGridLayout*>(group->layout()) : nullptr;
+			auto* model = qobject_cast<QStandardItemModel*>(combo->model());
+			auto* list = qobject_cast<QListView*>(combo->view());
+			if (grid && model && list && !combo->findChild<FontChooser*>())
+				new FontChooser(combo, grid, model, list);
+		}
+
+		bool eventFilter(QObject* object, QEvent* event) override
+		{
+			if (object == _popup && event->type() == QEvent::Show)
+			{
+				_before = _combo->currentIndex();
+				_isPicked = false;
+				_isAway = true; // until the mouse moves over the list
+			}
+			else if (object == _popup && event->type() == QEvent::Hide)
+			{
+				_delay.stop();
+				// Qt closes the list first and only then tells what was picked
+				QTimer::singleShot(0, this, [this]()
+				{
+					if (!_isPicked && !_popup->isVisible())
+						apply(_before);
+				});
+			}
+			else if (object == _popup && event->type() == QEvent::Leave)
+				leave();
+			else if (event->type() == QEvent::MouseMove && _popup->isVisible())
+			{
+				// An open list also gets the moves outside it
+				const QPoint mouse = static_cast<QMouseEvent*>(event)->globalPosition().toPoint();
+				if (!_popup->rect().contains(_popup->mapFromGlobal(mouse)))
+					leave();
+				else if (_isAway)
+					enter(_list->indexAt(_list->viewport()->mapFromGlobal(mouse)));
+			}
+			return QObject::eventFilter(object, event);
+		}
+
+	private:
+		// Outside the list the selected font is back, so moving in and out compares the two
+		void leave()
+		{
+			if (_isAway || !_preview->isChecked() || !_popup->isVisible()) // Qt also tells it after a pick has closed the list
+				return;
+			_isAway = true;
+			_delay.stop();
+			apply(_before);
+		}
+
+		// The row may still be the highlighted one, and Qt then does not tell
+		void enter(const QModelIndex& index)
+		{
+			if (!index.isValid() || !_preview->isChecked())
+				return;
+			_isAway = false;
+			_next = index.row();
+			_delay.start();
+		}
+
+		FontChooser(QComboBox* combo, QGridLayout* grid, QStandardItemModel* model, QListView* list)
+			: QObject(combo), _combo(combo), _model(model), _list(list), _popup(list->window())
+		{
+			_preview = new QCheckBox(QStringLiteral("Live preview"), combo->parentWidget());
+			_preview->setToolTip(QStringLiteral("Show each font in the editor while moving through the open list. Moving the mouse out of the list, or Esc, puts the old one back."));
+			_monospaced = new QCheckBox(QStringLiteral("Monospaced only"), combo->parentWidget());
+			auto* row = new QHBoxLayout;
+			row->addWidget(_preview);
+			row->addWidget(_monospaced);
+			row->addStretch();
+			grid->addLayout(row, grid->rowCount(), 1, 1, -1);
+
+			const QSettings settings(settingsFile(fileName), QSettings::IniFormat);
+			_preview->setChecked(settings.value(previewKey, true).toBool());
+			_monospaced->setChecked(settings.value(monospacedKey, true).toBool());
+			filter();
+
+			_delay.setSingleShot(true);
+			_delay.setInterval(60); // not every font that the mouse passes over
+			connect(&_delay, &QTimer::timeout, this, [this]() { apply(_next); });
+			connect(combo, &QComboBox::highlighted, this, [this](int index)
+			{
+				if (_isApplying || !_preview->isChecked() || !_popup->isVisible())
+					return;
+				_next = index;
+				_delay.start();
+			});
+			connect(combo, &QComboBox::activated, this, [this]()
+			{
+				if (!_isApplying)
+					_isPicked = true;
+			});
+			connect(_preview, &QCheckBox::toggled, this, [this]() { save(); });
+			connect(_monospaced, &QCheckBox::toggled, this, [this]() { filter(); save(); });
+			// Counting in rows, Qt gets it wrong when some are hidden, and the list jumps under the mouse
+			list->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+			_popup->installEventFilter(this);
+			list->viewport()->installEventFilter(this);
+		}
+
+		void apply(int index)
+		{
+			if (index < 0 || index == _combo->currentIndex())
+				return;
+			// The open list follows the box. Put it back, or another font ends up under the mouse.
+			const QPersistentModelIndex row = _list->currentIndex();
+			const int scroll = _list->verticalScrollBar()->value();
+			_isApplying = true;
+			_combo->setCurrentIndex(index);
+			emit _combo->activated(index);
+			if (_popup->isVisible())
+			{
+				_list->setCurrentIndex(row);
+				_list->verticalScrollBar()->setValue(scroll);
+			}
+			_isApplying = false;
+		}
+
+		// Hidden rows are also disabled, because the arrow keys and typing in the closed box skip only those.
+		// The empty name (the font of the default style) always stays.
+		void filter()
+		{
+			const bool isOn = _monospaced->isChecked();
+			for (int i = 0; i < _model->rowCount(); ++i)
+			{
+				const QString family = _model->item(i)->text();
+				const bool isShown = !isOn || family.isEmpty() || QFontDatabase::isFixedPitch(family);
+				_model->item(i)->setEnabled(isShown);
+				_list->setRowHidden(i, !isShown);
+			}
+		}
+
+		void save() const
+		{
+			const QString file = settingsFile(fileName);
+			if (file.isEmpty())
+				return;
+			QSettings settings(file, QSettings::IniFormat);
+			settings.setValue(previewKey, _preview->isChecked());
+			settings.setValue(monospacedKey, _monospaced->isChecked());
+		}
+
+		static constexpr QLatin1String fileName{ "alexandrite.ini" }; // Notepad++ rewrites its own config.ini
+		static constexpr QLatin1String previewKey{ "FontList/livePreview" };
+		static constexpr QLatin1String monospacedKey{ "FontList/monospacedOnly" };
+
+		QComboBox* _combo;
+		QStandardItemModel* _model;
+		QListView* _list;
+		QWidget* _popup;
+		QCheckBox* _preview;
+		QCheckBox* _monospaced;
+		QTimer _delay;
+		int _next = -1;
+		int _before = -1;
+		bool _isPicked = false;
+		bool _isAway = true;
+		bool _isApplying = false;
+	};
+
+	// Live preview, "Keep font size" and the dark/light filter of the theme list. They are in a library of their own
+	// (themes.cpp), because that fits only one build of Notepad++, and the rest here has to work without it.
+	void addThemeTools(QComboBox* combo)
+	{
+		Dl_info self;
+		if (!dladdr(reinterpret_cast<void*>(&addThemeTools), &self))
+			return;
+		const QString folder = QFileInfo(QString::fromLocal8Bit(self.dli_fname)).absolutePath();
+		const QString path = QDir::cleanPath(folder + QStringLiteral("/../alexandrite-themes.so"));
+		void* library = dlopen(path.toLocal8Bit().constData(), RTLD_NOW | RTLD_LOCAL);
+		if (!library)
+			qWarning("alexandrite: %s", dlerror());
+		using Add = bool(QComboBox*, const QString&);
+		auto* add = library ? reinterpret_cast<Add*>(dlsym(library, "alexandriteAddThemeTools")) : nullptr;
+		if (add && add(combo, settingsFile(QStringLiteral("alexandrite.ini"))))
+			return;
+		auto* row = combo->window()->findChild<QHBoxLayout*>(QStringLiteral("themeLayout"));
+		if (row && row->indexOf(combo) >= 0)
+			row->insertWidget(row->indexOf(combo) + 1, new QLabel(QStringLiteral("Theme preview is off: Alexandrite was built for another Notepad++"), combo->parentWidget()));
+	}
+
+	// Preferences > General > Dialog Font, which Notepad++ itself also reads only when it starts.
+	// Size 0 or no name means the default font. Sizes/tabFontPercent scales that size, rounded to half a point.
+	QFont tabFont(QFont font)
+	{
+		const QSettings settings(settingsFile(QStringLiteral("config.ini")), QSettings::IniFormat);
+		const QString name = settings.value(QStringLiteral("GUIConfigs/DialogFont/fontName")).toString();
+		const int size = settings.value(QStringLiteral("GUIConfigs/DialogFont/size")).toInt();
+		if (!name.isEmpty() && QFontDatabase::hasFamily(name))
+			font.setFamily(name);
+		if (size > 0)
+			font.setPointSize(qBound(8, size, 24)); // the same limits as Notepad++
+		const int percent = sizeSetting("NPP_TAB_FONT_PERCENT", "Sizes/tabFontPercent", 100);
+		if (percent > 0 && percent != 100 && font.pointSizeF() > 0)
+			font.setPointSizeF(qBound(6.0, std::round(font.pointSizeF() * percent / 50) / 2, 24.0));
+		return font;
+	}
+
+	// Notepad++ has only 16 and 32. Sizes/toolbarIcons is used in place of 32.
+	void adjustIconSize(QToolBar* toolbar)
+	{
+		static const int wanted = sizeSetting("NPP_TOOLBAR_ICON_SIZE", "Sizes/toolbarIcons", 24);
+		if (wanted >= 12 && wanted <= 64 && toolbar->iconSize() == QSize(32, 32) && wanted != 32)
+			toolbar->setIconSize(QSize(wanted, wanted));
+	}
+
+	// Paints in device pixels, so that lines are one sharp pixel also at a scale of 1.25
+	class DevicePixels
+	{
+	public:
+		explicit DevicePixels(QPainter* painter) : _painter(painter), _toDevice(painter->deviceTransform())
+		{
+			_painter->save();
+			_painter->setTransform(_toDevice.inverted(), true);
+		}
+		~DevicePixels() { _painter->restore(); }
+		QRect map(const QRect& r) const
+		{
+			const QRectF m = _toDevice.mapRect(QRectF(r));
+			return QRect(QPoint(qRound(m.left()), qRound(m.top())), QPoint(qRound(m.right()) - 1, qRound(m.bottom()) - 1));
+		}
+		qreal scale() const { return _toDevice.m11(); }
+
+	private:
+		QPainter* _painter;
+		QTransform _toDevice;
+	};
+
+	enum class Status { saved, modified, other };
+
+	QImage imageOf(const QIcon& icon)
+	{
+		return icon.pixmap(QSize(16, 16), 1.0).toImage().convertToFormat(QImage::Format_ARGB32_Premultiplied);
+	}
+
+	// Notepad++ tells the state of a document only by the icon of its tab
+	Status statusOf(const QIcon& icon)
+	{
+		static QHash<qint64, Status> known;
+		if (icon.isNull())
+			return Status::saved;
+		const auto found = known.constFind(icon.cacheKey());
+		if (found != known.constEnd())
+			return *found;
+
+		const QImage image = imageOf(icon);
+		const auto isOneOf = [&image](std::initializer_list<const char*> names)
+		{
+			for (const char* name : names)
+			{
+				const QIcon candidate(QStringLiteral(":/npp/icons/") + QLatin1String(name));
+				if (imageOf(candidate) == image)
+					return true;
+			}
+			return false;
+		};
+		Status status = Status::other;
+		if (isOneOf({ "dark/tabbar/unsaved.ico", "standard/tabbar/unsaved.ico", "standard/tabbar/unsaved_alt.ico" }))
+			status = Status::modified;
+		else if (isOneOf({ "dark/tabbar/empty.ico", "standard/tabbar/saved.ico", "standard/tabbar/saved_alt.ico" }))
+			status = Status::saved;
+		known.insert(icon.cacheKey(), status);
+		return status;
+	}
+
+	class AlexandriteStyle final : public QProxyStyle
+	{
+		Q_OBJECT
+	public:
+		AlexandriteStyle() : QProxyStyle(QStringLiteral("fusion")) {}
+
+		using QProxyStyle::polish;
+		// Menus and the menu bar have no font setting in Notepad++. Sizes/menuFont is in points; 0 leaves them alone.
+		void polish(QApplication* app) override
+		{
+			QProxyStyle::polish(app);
+			const int size = sizeSetting("NPP_MENU_FONT_SIZE", "Sizes/menuFont", 0);
+			if (size < 6 || size > 24)
+				return;
+			for (const char* name : { "QMenuBar", "QMenu" })
+			{
+				QFont font = QApplication::font(name);
+				font.setPointSize(size);
+				QApplication::setFont(font, name);
+			}
+		}
+
+		void polish(QWidget* widget) override
+		{
+			QProxyStyle::polish(widget);
+			auto* toolbar = qobject_cast<QToolBar*>(widget);
+			if (toolbar && toolbar->objectName() == QLatin1String("mainToolBar"))
+			{
+				// Also when another icon set is chosen in Preferences
+				connect(toolbar, &QToolBar::iconSizeChanged, this, [toolbar] { adjustIconSize(toolbar); });
+				adjustIconSize(toolbar);
+			}
+			auto* combo = qobject_cast<QComboBox*>(widget);
+			if (combo && combo->objectName() == QLatin1String("fontCombo") && combo->window()->objectName() == QLatin1String("StylerDlg"))
+				QTimer::singleShot(0, combo, [combo]() { FontChooser::addTo(combo); }); // not while Qt is still showing the dialog
+			if (combo && combo->objectName() == QLatin1String("switch2themeCombo") && !combo->property("alexandriteThemes").toBool())
+			{
+				combo->setProperty("alexandriteThemes", true);
+				QTimer::singleShot(0, combo, [combo]() { addThemeTools(combo); });
+			}
+			if (qobject_cast<QTabBar*>(widget))
+			{
+				widget->setAttribute(Qt::WA_Hover); // Fusion does not ask for it, and Qt then never tells which tab is under the mouse
+				widget->installEventFilter(this);
+				if (docBar(widget))
+					widget->setFont(tabFont(widget->font()));
+			}
+		}
+
+		using QProxyStyle::unpolish;
+		void unpolish(QWidget* widget) override
+		{
+			if (auto* toolbar = qobject_cast<QToolBar*>(widget))
+				disconnect(toolbar, &QToolBar::iconSizeChanged, this, nullptr);
+			if (qobject_cast<QTabBar*>(widget))
+				widget->removeEventFilter(this);
+			QProxyStyle::unpolish(widget);
+		}
+
+		// Qt does not tell the bar that the mouse left it while a menu was open, so its tab would stay lit
+		bool eventFilter(QObject* object, QEvent* event) override
+		{
+			if (event->type() == QEvent::Paint && docBar(qobject_cast<QWidget*>(object)))
+			{
+				PlainTabBar::paint(static_cast<QTabBar*>(object), static_cast<QPaintEvent*>(event));
+				return true;
+			}
+			const bool isRightPress = event->type() == QEvent::MouseButtonPress && static_cast<QMouseEvent*>(event)->button() == Qt::RightButton;
+			const bool isMouseMenu = event->type() == QEvent::ContextMenu && static_cast<QContextMenuEvent*>(event)->reason() == QContextMenuEvent::Mouse;
+			if ((isRightPress || isMouseMenu) && !TabMenu::isOpen() && docBar(qobject_cast<QWidget*>(object)))
+			{
+				auto* bar = static_cast<QTabBar*>(object);
+				const int tab = bar->tabAt(isRightPress ? static_cast<QMouseEvent*>(event)->position().toPoint() : static_cast<QContextMenuEvent*>(event)->pos());
+				const bool isShown = tab == bar->currentIndex() && barOfView(bar->window(), static_cast<int>(askNpp(NPPM_GETCURRENTVIEW, 0, 0, 0))) == bar;
+				if (tab >= 0 && !isShown && !TabMenu::isWanted())
+					askNpp(NPPM_ACTIVATEDOC, bar->objectName() == QLatin1String("subTabBar") ? 1 : 0, tab, 0); // the Qt port may leave this out, and its menu then works on the wrong document
+				else if (tab >= 0 && !isShown)
+				{
+					if (isMouseMenu)
+						TabMenu::open(bar, tab, static_cast<QContextMenuEvent*>(event));
+					return true; // or Notepad++ may select the tab
+				}
+			}
+			if (event->type() == QEvent::ContextMenu)
+			{
+				QTimer::singleShot(0, object, [object]() // runs once the menu is open
+				{
+					QHoverEvent leave(QEvent::HoverLeave, QPointF(-1, -1), QPointF(-1, -1), QPointF(-1, -1));
+					QCoreApplication::sendEvent(object, &leave);
+				});
+			}
+			return QProxyStyle::eventFilter(object, event);
+		}
+
+		int pixelMetric(PixelMetric metric, const QStyleOption* option, const QWidget* widget) const override
+		{
+			const QWidget* parent = widget ? widget->parentWidget() : nullptr;
+			switch (metric)
+			{
+				case PM_TabCloseIndicatorWidth:
+				case PM_TabCloseIndicatorHeight:
+					if (docBar(widget) || docBar(parent))
+						return closeSize;
+					break;
+				case PM_TabBarTabShiftHorizontal:
+				case PM_TabBarTabShiftVertical:
+				case PM_TabBarTabOverlap:
+					if (docBar(widget))
+						return 0;
+					break;
+				default:
+					break;
+			}
+			return QProxyStyle::pixelMetric(metric, option, widget);
+		}
+
+		QSize sizeFromContents(ContentsType type, const QStyleOption* option, const QSize& size, const QWidget* widget) const override
+		{
+			if (type == CT_TabBarTab && docBar(widget))
+				return QSize(tabWidth, qMax(tabHeight, option->fontMetrics.height() + 4));
+			return QProxyStyle::sizeFromContents(type, option, size, widget);
+		}
+
+		QRect subElementRect(SubElement element, const QStyleOption* option, const QWidget* widget) const override
+		{
+			const auto* tab = qstyleoption_cast<const QStyleOptionTab*>(option);
+			if (tab && docBar(widget))
+			{
+				const QRect r = tab->rect;
+				if (element == SE_TabBarTabRightButton)
+				{
+					const QSize s = tab->rightButtonSize;
+					return QRect(QPoint(r.right() + 1 - closeCentre - s.width() / 2, r.center().y() + 1 - s.height() / 2), s);
+				}
+				if (element == SE_TabBarTabLeftButton)
+				{
+					const QSize s = tab->leftButtonSize;
+					return QRect(QPoint(r.left() + padding - 2, r.center().y() + 1 - s.height() / 2), s);
+				}
+			}
+			return QProxyStyle::subElementRect(element, option, widget);
+		}
+
+		void drawControl(ControlElement element, const QStyleOption* option, QPainter* painter, const QWidget* widget) const override
+		{
+			const auto* tab = qstyleoption_cast<const QStyleOptionTab*>(option);
+			const QTabBar* bar = tab ? docBar(widget) : nullptr;
+			if (bar && element == CE_TabBarTabShape)
+				return drawShape(tab, painter, bar);
+			if (bar && element == CE_TabBarTabLabel)
+				return drawLabel(tab, painter, bar);
+
+			// Fusion rules off the toolbar and the menu bar. The line under the toolbar touches the tabs and hides their outline.
+			const bool isInMainWindow = widget && qobject_cast<const QMainWindow*>(widget->parentWidget());
+			if (isInMainWindow && ((element == CE_ToolBar && qobject_cast<const QToolBar*>(widget))
+				|| (element == CE_MenuBarEmptyArea && qobject_cast<const QMenuBar*>(widget))))
+			{
+				painter->fillRect(option->rect, option->palette.window());
+				return;
+			}
+			QProxyStyle::drawControl(element, option, painter, widget);
+			if (element == CE_ShapedFrame && isUnderTabs(widget)) // the border of the text would close off the active tab
+			{
+				DevicePixels device(painter);
+				const QRect r = device.map(option->rect);
+				const int height = device.map(QRect(0, 0, 1, pixelMetric(PM_DefaultFrameWidth, option, widget))).height();
+				painter->fillRect(QRect(r.left() + 1, r.top(), r.width() - 2, height), colours().active);
+			}
+			if (isInMainWindow && element == CE_MenuBarItem && !(option->state & State_Selected)) // its piece of the same line
+				painter->fillRect(QRect(option->rect.left(), option->rect.bottom() - 1, option->rect.width(), 3), option->palette.window());
+		}
+
+		void drawPrimitive(PrimitiveElement element, const QStyleOption* option, QPainter* painter, const QWidget* widget) const override
+		{
+			if (element == PE_IndicatorTabClose && widget && docBar(widget->parentWidget()))
+				return drawClose(option, painter);
+			if ((element == PE_IndicatorTabTearLeft || element == PE_IndicatorTabTearRight) && docBar(widget))
+				return; // the jagged edge of a tab scrolled half out of view
+			if (element == PE_FrameTabBarBase)
+			{
+				if (const QTabBar* bar = docBar(widget))
+				{
+					DevicePixels device(painter);
+					const QRect r = device.map(bar->rect());
+					painter->fillRect(r, colours().back);
+					painter->fillRect(QRect(r.left(), r.bottom(), r.width(), 1), colours().borderActive);
+					return;
+				}
+			}
+			QProxyStyle::drawPrimitive(element, option, painter, widget);
+		}
+
+		void drawComplexControl(ComplexControl control, const QStyleOptionComplex* option, QPainter* painter, const QWidget* widget) const override
+		{
+			const auto* button = qstyleoption_cast<const QStyleOptionToolButton*>(option);
+			if (control == CC_ToolButton && button && widget && docBar(widget->parentWidget()))
+				return drawScrollArrow(button, painter);
+			QProxyStyle::drawComplexControl(control, option, painter, widget);
+		}
+
+	private:
+		// A text view with its tabs right above it
+		static bool isUnderTabs(const QWidget* widget)
+		{
+			if (!widget || !widget->inherits("ScintillaEditBase"))
+				return false;
+			const QPoint top = widget->mapTo(widget->window(), QPoint(0, 0));
+			for (const int view : { 0, 1 })
+			{
+				const QTabBar* bar = barOfView(widget->window(), view);
+				if (bar && bar->mapTo(bar->window(), QPoint(0, bar->height())) == top)
+					return true;
+			}
+			return false;
+		}
+
+		static void drawShape(const QStyleOptionTab* tab, QPainter* painter, const QTabBar* bar)
+		{
+			const Colours& c = colours();
+			const bool isActive = tab->state & State_Selected;
+			const QVariant menuTab = bar->property(menuTabProperty);
+			const bool isOver = (tab->state & State_MouseOver) || (menuTab.isValid() && menuTab.toInt() == tab->tabIndex);
+			const QColor back = isActive ? c.active : isOver ? c.over : c.passive;
+			const QColor border = isActive ? c.borderActive : c.borderPassive;
+
+			DevicePixels device(painter);
+			const QRect r = device.map(tab->rect);
+			painter->fillRect(r, back);
+			if (!isActive) // the active tab is open towards the text
+				painter->fillRect(QRect(r.left(), r.bottom(), r.width(), 1), c.borderActive);
+			const int side = isActive ? r.height() : r.height() - 1;
+			painter->fillRect(QRect(r.left(), r.top(), r.width(), 1), border);
+			painter->fillRect(QRect(r.left(), r.top(), 1, side), border);
+			painter->fillRect(QRect(r.right(), r.top(), 1, side), border);
+
+			const QColor strip = stripColour(bar, tab->tabIndex);
+			if (strip.isValid())
+				painter->fillRect(QRect(r.left() + 1, r.top() + 1, r.width() - 2, qRound(stripHeight * device.scale())), strip);
+		}
+
+		static void drawLabel(const QStyleOptionTab* tab, QPainter* painter, const QTabBar* bar)
+		{
+			// Notepad++ hides the buttons that do not apply, and they then take no room
+			const auto isShown = [&](QTabBar::ButtonPosition side)
+			{
+				const QWidget* button = bar->tabButton(tab->tabIndex, side);
+				return button && !button->isHidden();
+			};
+
+			QRect text = tab->rect.adjusted(padding, 0, -padding, 0);
+			if (isShown(QTabBar::LeftSide))
+				text.setLeft(tab->rect.left() + padding + tab->leftButtonSize.width() + 1);
+			if (isShown(QTabBar::RightSide))
+				text.setRight(tab->rect.right() - closeCentre - closeSize / 2 - 3);
+
+			const Status status = statusOf(tab->icon);
+			if (status == Status::other) // read-only or monitored
+			{
+				const QRect icon(text.left(), text.center().y() + 1 - iconSize / 2, iconSize, iconSize);
+				tab->icon.paint(painter, icon);
+				text.setLeft(icon.right() + 5);
+			}
+
+			// The names have their ampersands doubled
+			QString name = tab->text;
+			name.replace(QStringLiteral("&&"), QStringLiteral("&"));
+
+			painter->save();
+			if (painter->device()->devType() != QInternal::Widget) // Qt paints a dragged tab into a picture, with a smaller font
+			{
+				QFont font = bar->font();
+				font.setPixelSize(QFontInfo(font).pixelSize());
+				painter->setFont(font);
+			}
+			painter->setPen(status == Status::modified ? colours().modified : colours().text);
+			painter->drawText(text, Qt::AlignLeft | Qt::AlignVCenter | Qt::TextSingleLine, tab->fontMetrics.elidedText(name, Qt::ElideMiddle, text.width()));
+			painter->restore();
+
+			if (status == Status::modified)
+			{
+				DevicePixels device(painter);
+				const QRect r = device.map(tab->rect);
+				const int size = qRound(5 * device.scale());
+				painter->fillRect(QRect(r.center().x() - size / 2, r.top() + 1, size, size), colours().modified);
+			}
+		}
+
+		static void drawClose(const QStyleOption* option, QPainter* painter)
+		{
+			// The same size, X and colours in every state, as in CudaText: only the square appears under the mouse
+			const bool isOver = option->state & (State_Raised | State_Sunken);
+			DevicePixels device(painter);
+			// CudaText rounds its sizes down. The button can be a pixel larger, and not square, at a scale of 1.25.
+			const auto scaled = [&device](int size) { return static_cast<int>(size * device.scale() + 0.001); };
+			const QRect button = device.map(option->rect);
+			const int size = qMin(scaled(closeSize), qMin(button.width(), button.height()));
+			const QRect r(button.left(), button.bottom() + 1 - size, size, size);
+			if (isOver)
+			{
+				painter->fillRect(r, cXBorderOver);
+				painter->fillRect(r.adjusted(1, 1, -1, -1), cXBackOver);
+			}
+
+			// CanvasPaintXMark in atcanvasprimitives.pas
+			const int inset = scaled(closeInset);
+			const int line = qMax(1, scaled(1));
+			const int x1 = r.left() + inset, x2 = r.right() - inset;
+			const int y1 = r.top() + inset, y2 = r.bottom() - inset;
+			const QColor mark = isOver ? cXMarkOver : colours().x;
+			painter->setRenderHint(QPainter::Antialiasing, false);
+			painter->setPen(mark);
+			painter->setBrush(mark);
+			painter->drawPolygon(QPolygon({ QPoint(x1, y1 + line), QPoint(x1, y1), QPoint(x1 + line, y1),
+				QPoint(x2, y2 - line), QPoint(x2, y2), QPoint(x2 - line, y2) }));
+			painter->drawPolygon(QPolygon({ QPoint(x2 - line, y1), QPoint(x2, y1), QPoint(x2, y1 + line),
+				QPoint(x1 + line, y2), QPoint(x1, y2), QPoint(x1, y2 - line) }));
+		}
+
+		static void drawScrollArrow(const QStyleOptionToolButton* button, QPainter* painter)
+		{
+			DevicePixels device(painter);
+			const QRect r = device.map(button->rect);
+			painter->fillRect(r, colours().back);
+			painter->fillRect(QRect(r.left(), r.bottom(), r.width(), 1), colours().borderActive);
+
+			const bool isEnabled = button->state & State_Enabled;
+			const bool isOver = isEnabled && (button->state & State_MouseOver);
+			const qreal h = 4 * device.scale();
+			const qreal w = (button->arrowType == Qt::LeftArrow) ? -h / 2 : h / 2;
+			const QPointF c = QRectF(r).center();
+			painter->setRenderHint(QPainter::Antialiasing);
+			painter->setPen(Qt::NoPen);
+			painter->setBrush(isOver ? colours().arrowOver : isEnabled ? colours().x : colours().over);
+			painter->drawPolygon(QPolygonF({ c + QPointF(-w, -h), c + QPointF(w, 0), c + QPointF(-w, h) }));
+		}
+	};
+
+	class AlexandritePlugin final : public QStylePlugin
+	{
+		Q_OBJECT
+		Q_PLUGIN_METADATA(IID QStyleFactoryInterface_iid FILE "alexandrite.json")
+	public:
+		QStyle* create(const QString& key) override
+		{
+			return key.compare(QLatin1String("alexandrite"), Qt::CaseInsensitive) == 0 ? new AlexandriteStyle : nullptr;
+		}
+	};
+}
+
+#include "alexandrite.moc"

@@ -1,0 +1,15 @@
+#!/bin/sh
+# Runs themes-test.cpp inside the built Notepad++, with throwaway settings and no window. Build first.
+# NPP_SOURCE_DIR, NPP_BUILD_DIR and ALEXANDRITE_BUILD_DIR say where, if not in ../src, ../build and ./build.
+d=$(dirname "$(readlink -f "$0")")
+src=${NPP_SOURCE_DIR:-$d/../src} npp=${NPP_BUILD_DIR:-$d/../build} own=${ALEXANDRITE_BUILD_DIR:-$d/build}
+[ -e "$own/plugins/themes-test.so" ] || { echo "not built"; exit 1; }
+t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+mkdir -m 700 "$t/run"; mkdir "$t/set"
+cp -r "$npp/bin/themes" "$t/set/themes"; chmod -R u+w "$t/set"
+cp "$src/PowerEditor/src/stylers.model.xml" "$t/set/stylers.xml"
+echo '<NotepadPlus><LexerStyles>' >"$t/set/themes/Unreadable.xml"
+echo 'int main() {}' >"$t/a.cpp"
+HOME=$t XDG_CONFIG_HOME=$t/config XDG_RUNTIME_DIR=$t/run THEMES_TEST_SETTINGS=$t/set QT_QPA_PLATFORM=offscreen \
+QT_QPA_PLATFORMTHEME=generic QT_STYLE_OVERRIDE=alexandrite QT_PLUGIN_PATH=$own/plugins QT_FORCE_STDERR_LOGGING=1 \
+LD_PRELOAD=$own/plugins/themes-test.so timeout 25 "$npp/bin/notepad++" -multiInst "-settingsDir=$t/set" "$t/a.cpp"

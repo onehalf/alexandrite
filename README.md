@@ -1,0 +1,174 @@
+<h1>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/hero-candle.png">
+  <img src="docs/hero-day.png" alt="Alexandrite: a Notepad++ style for Linux whose tabs take their colour from your theme. One editor window is cut into facets, each in another theme.">
+</picture>
+</h1>
+
+Alexandrite is a gemstone that is green in daylight and red by candlelight. This one is a Qt style for the
+[Notepad++ port to Linux](https://github.com/Alexander-r/notepad-plus-plus). Its tabs change colour with your editor
+theme, and it lets you try themes and fonts just by pointing at them. It is a plugin, so Notepad++ itself is not modified.
+
+**[Install](#install)** · [Settings](#settings) · [Disclaimer](#disclaimer) · [How it works](#how-it-works) · [Releases](https://github.com/onehalf/alexandrite/releases)
+
+## Tabs that belong to the text
+
+**Before**
+
+![Stock tabs of the Qt port: grey tabs of uneven width, a pencil icon on the modified file, one tab tinted red all over](docs/before.png)
+
+**After**
+
+![Alexandrite tabs: even widths in shades of the editor background, the active tab open to the text, the modified file in orange, a red strip on one tab](docs/after.png)
+
+- The active tab opens into the text, with no line between them.
+- Unsaved files have an orange name and a small orange square.
+- "Apply Color to Tab" draws a strip along the top instead of tinting the whole tab.
+- Every shade is worked out from the theme's background, and the text on it is adjusted to stay readable, on light
+  themes too.
+
+## Point at a theme to try it
+
+![Moving the mouse down the theme list recolours the editor and the tabs at once; moving it off the list brings the old theme back](docs/theme-preview.gif)
+
+Open the theme list in **Settings > Style Configurator** and move over it. Move off the list, or press Esc, and your own
+theme is back. Click to keep the new one.
+
+- **All, dark or light:** show only dark themes, so that browsing at night has no white flashes.
+- **Keep font size:** a new theme no longer resets the size you chose.
+
+## Fonts, the same way
+
+![Moving over the font list shows each font in the editor at once](docs/font-preview.gif)
+
+**Monospaced only** hides the fonts you would never code in. Untick it to see them all.
+
+## Right-click a tab without leaving your file
+
+![Right-clicking an inactive tab and giving it a colour, while the file being edited stays in view](docs/right-click.gif)
+
+The menu works on the tab you clicked, and the file you are reading stays where it is.
+
+## Smaller things
+
+- Toolbar icons at 24 pixels, between Notepad++'s own 16 and 32. Any size from 12 to 64 works.
+- Separate text sizes for tabs and menus.
+- Sharp one-pixel lines at fractional scales such as 125%.
+
+## Install
+
+You need Linux, git, CMake and Qt 6. Install the packages for your distribution:
+
+| Distribution | Command |
+|---|---|
+| Arch, Manjaro | `sudo pacman -S --needed git cmake gcc make qt6-base qt6-5compat` |
+| Fedora | `sudo dnf install git cmake gcc-c++ qt6-qtbase-devel qt6-qt5compat-devel` |
+| Ubuntu 24.04 or later | `sudo apt install git cmake g++ qt6-base-dev qt6-5compat-dev` |
+
+Then:
+
+```sh
+git clone https://github.com/onehalf/alexandrite.git
+cd alexandrite
+./install.sh
+```
+
+That builds the Qt port of Notepad++ together with Alexandrite, which takes a few minutes. It goes into `~/.local`, so
+it needs no root and leaves an installed Notepad++ alone. Start **Notepad++ (Alexandrite)** from your applications menu,
+or run `~/.local/bin/npp-alexandrite`.
+
+**Already have the Qt port?** Put the style on it, without building Notepad++ again:
+
+```sh
+./install.sh --style-only
+```
+
+This has everything except the tools beside the theme list. Those fit only the exact Notepad++ they were compiled with.
+
+**Update:** `git pull && ./install.sh`. **Remove:** `./install.sh --uninstall`, which leaves your Notepad++ settings in place.
+
+> [!NOTE]
+> Both ways use the normal settings folder of the Qt port, `~/.config/notepad++`. To keep them apart, make a folder and
+> start with `npp-alexandrite -settingsDir=/path/to/folder`.
+
+## Settings
+
+The checkboxes save themselves. The rest is in `alexandrite.ini`, in the settings folder of Notepad++. Create the file if
+it is not there, and restart Notepad++ after changing a size.
+
+```ini
+[Sizes]
+; Toolbar icons in pixels, 12 to 64. Applies when Notepad++ is set to large icons.
+toolbarIcons=24
+; Tab text, in percent of Preferences > General > Dialog Font
+tabFontPercent=100
+; Menu text in points, 6 to 24. 0 leaves it alone.
+menuFont=0
+
+[Tabs]
+; true: right-clicking a tab also switches to it
+rightClickSelects=false
+```
+
+To match the pictures, open **Settings > Preferences**:
+
+- **Toolbar:** choose "Fluent UI: large".
+- **Tab Bar:** turn on "Show buttons on inactive tabs" and turn off "Enable pin tab feature".
+
+## Disclaimer
+
+> [!WARNING]
+> **This is version 0.1.0 of a hobby project.** It has been used on very few computers. It reaches into the internals of
+> an editor that is itself a young port, so it can crash that editor. Keep backups of anything you care about. It comes
+> with no warranty of any kind; see sections 15 to 17 of the [licence](LICENSE).
+
+- Unofficial. It is not made, endorsed or supported by the [Notepad++](https://notepad-plus-plus.org) project, by the
+  author of the Qt port, or by CudaText. Their names belong to their owners.
+- Please report problems with Alexandrite [here](https://github.com/onehalf/alexandrite/issues), not to them. If it
+  also happens with `ALEXANDRITE_OFF=1 npp-alexandrite`, which leaves the style out, it belongs to the
+  [Qt port](https://github.com/Alexander-r/notepad-plus-plus/issues).
+- It does nothing for the Windows version of Notepad++.
+- Tested on X11. Wayland has not been tested yet.
+- Written with the help of an AI, Claude Code.
+
+## How it works
+
+Qt loads a style from a plugin when `QT_STYLE_OVERRIDE` names it. The launcher sets that, and the rest happens inside:
+
+| File | What it does |
+|---|---|
+| [`alexandrite.cpp`](alexandrite.cpp) | The style, based on Qt's Fusion. Paints the tabs, and adds the font tools and the tab menu. It asks Notepad++ for colours through the functions that it exports for its plugins. |
+| [`themes.cpp`](themes.cpp) | The tools beside the theme list. Compiled against Notepad++'s own headers. It compares build IDs first and stays off in any other build. |
+| [`install.sh`](install.sh) | Builds and installs. The version of the Qt port is pinned to [`105b758`](https://github.com/Alexander-r/notepad-plus-plus/commit/105b758), the one this release was tested with. |
+
+If an update of Notepad++ renames something that Alexandrite looks for, that feature stops and Notepad++ goes back to
+its own look there.
+
+<details>
+<summary>Build and test by hand</summary>
+
+With the source of the Qt port in `npp` and its build in `npp/build`:
+
+```sh
+cmake -S . -B build -DNPP_SOURCE_DIR=$PWD/npp -DNPP_BUILD_DIR=$PWD/npp/build
+cmake --build build
+export NPP_SOURCE_DIR=$PWD/npp NPP_BUILD_DIR=$PWD/npp/build
+./test-tabs && ./test-themes
+```
+
+The tests run inside the real Notepad++, with throwaway settings and no window. They need the Qt Test module.
+</details>
+
+## Credits
+
+- [Notepad++](https://github.com/notepad-plus-plus/notepad-plus-plus) by Don Ho and contributors.
+- [The Qt port](https://github.com/Alexander-r/notepad-plus-plus) by Alexander-r, without which there would be nothing to style.
+- [CudaText](https://github.com/Alexey-T/CudaText) by Alexey Torgashin. The shape of the tabs follows its
+  [ATTabs](https://github.com/Alexey-T/ATFlatControls).
+- The lettering in the header is [Tilt Prism](https://fonts.google.com/specimen/Tilt+Prism), with
+  [Familjen Grotesk](https://fonts.google.com/specimen/Familjen+Grotesk). The code in the pictures is in
+  [JetBrains Mono](https://www.jetbrains.com/lp/mono/).
+
+## Licence
+
+[GPL-3.0-or-later](LICENSE), like Notepad++.
