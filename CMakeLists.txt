@@ -6,7 +6,7 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
 find_package(Qt6 REQUIRED COMPONENTS Widgets)
-add_library(alexandrite MODULE alexandrite.cpp toolbar.cpp window.cpp)
+add_library(alexandrite MODULE alexandrite.cpp palettes.cpp picker.cpp toolbar.cpp window.cpp)
 set_target_properties(alexandrite PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
 target_link_libraries(alexandrite PRIVATE Qt6::Widgets ${CMAKE_DL_LIBS})
 # Qt looks for style plugins in <QT_PLUGIN_PATH>/styles

@@ -11,4 +11,4 @@ cp "$src/PowerEditor/src/stylers.model.xml" "$t/set/stylers.xml"
 for i in $(seq 14); do echo "file $i" >"$t/f$i.txt"; done
 HOME=$t XDG_CONFIG_HOME=$t/config XDG_RUNTIME_DIR=$t/run TABS_TEST_SETTINGS=$t/set QT_QPA_PLATFORM=offscreen \
 QT_QPA_PLATFORMTHEME=generic QT_STYLE_OVERRIDE=alexandrite QT_PLUGIN_PATH=$own/plugins QT_FORCE_STDERR_LOGGING=1 QT_LOGGING_RULES="qt.qpa.*=false" \
-LD_PRELOAD=$own/plugins/tabs-test.so timeout 40 "$npp/bin/notepad++" -multiInst "-settingsDir=$t/set" "$t"/f?.txt "$t"/f??.txt
+LD_PRELOAD=$own/plugins/tabs-test.so timeout 90 "$npp/bin/notepad++" -multiInst "-settingsDir=$t/set" "$t"/f?.txt "$t"/f??.txt

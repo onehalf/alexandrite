@@ -18,6 +18,12 @@
 #include <QTest>
 #include <QTimer>
 #include <QToolButton>
+#include <QClipboard>
+#include <QComboBox>
+#include <QCheckBox>
+#include <QLineEdit>
+#include <QPushButton>
+#include <QTreeWidget>
 
 #include <cstdio>
 #include <functional>
@@ -41,8 +47,16 @@ namespace
 	void activate(const QString& name, bool isSub = false) { send(NPPM_ACTIVATEDOC, isSub, tabOf(name, isSub)); QTest::qWait(30); }
 	int scroll() { return bar()->tabRect(0).left(); }
 
+	// The entries of Alexandrite have no command
+	constexpr int setColour = -1, removeColour = -2;
+
 	QAction* find(QMenu* menu, int command)
 	{
+		if (command < 0)
+		{
+			auto* found = menu->findChild<QAction*>(command == setColour ? QStringLiteral("alexandriteSetTabColour") : QStringLiteral("alexandriteRemoveTabColour"));
+			return found && found->isVisible() ? found : nullptr;
+		}
 		for (QAction* action : menu->actions())
 		{
 			if (action->menu()) { if (QAction* found = find(action->menu(), command)) return found; }
@@ -98,6 +112,170 @@ namespace
 
 	Buffer* bufferOf(const QString& name) { return static_cast<Buffer*>(bar()->tabData(tabOf(name)).value<void*>()); }
 
+	QDialog* picker() { return nppMainWindow()->findChild<QDialog*>(QStringLiteral("alexandriteTabColour")); }
+
+	// A cell of a palette, counted in cells of this size from its top left corner
+	void clickCell(const QString& widget, const QPoint& position, Qt::KeyboardModifiers keys = Qt::NoModifier)
+	{
+		auto* cells = picker()->findChild<QWidget*>(widget);
+		QTest::mouseClick(cells, Qt::LeftButton, keys, position);
+	}
+	QPushButton* button(const QString& text)
+	{
+		for (QPushButton* found : picker()->findChildren<QPushButton*>())
+			if (found->text() == text) return found;
+		return nullptr;
+	}
+	void picture(const QString& name)
+	{
+		const QString folder = qEnvironmentVariable("TABS_TEST_PICTURES");
+		if (!folder.isEmpty()) (picker() ? static_cast<QWidget*>(picker()) : nppMainWindow())->grab().save(folder + QLatin1Char('/') + name + QStringLiteral(".png"));
+	}
+
+	QColor pixel(QWidget* widget, const QPoint& position)
+	{
+		const QImage image = widget->grab().toImage();
+		return image.pixelColor((QPointF(position) * image.devicePixelRatio()).toPoint());
+	}
+
+	// "Set Tab Color..." on a tab, then what a test does in the dialog
+	void pick(const QString& name, const std::function<void()>& steps)
+	{
+		bool wasOpen = false;
+		QTimer::singleShot(700, nppMainWindow(), [&]()
+		{
+			if (!picker()) return;
+			wasOpen = true;
+			steps();
+			if (picker() && picker()->isVisible()) { CHECK(!"the dialog is still open"); picker()->reject(); }
+		});
+		CHECK(rightClick(name, setColour));
+		QTest::qWait(900);
+		CHECK(wasOpen);
+	}
+
+	void colours(const QString& last)
+	{
+		const QString name = QStringLiteral("f13.txt");
+		const auto id = [&]() { return bufferOf(name)->getDocColorId(); };
+		send(WM_COMMAND, IDM_VIEW_DOCLIST);
+
+		CHECK(rightClick(name, 0, [](QMenu* menu)
+		{
+			CHECK(!find(menu, IDM_VIEW_TAB_COLOUR_1)->associatedObjects().isEmpty() && find(menu, setColour) && !find(menu, removeColour));
+			for (const QAction* action : menu->actions())
+				CHECK(!action->isVisible() || action->text() != QStringLiteral("Apply Color to Tab"));
+		}));
+
+		// The first palette: 20 cells of 31 pixels, reds at the left. The other document stays in view.
+		pick(name, [&]()
+		{
+			CHECK(current() == last);
+			picture(QStringLiteral("60"));
+			clickCell(QStringLiteral("cells"), QPoint(15, 45));
+		});
+		CHECK(id() == 0x1ff0000 && bufferOf(last)->getDocColorId() == -1 && current() == last);
+		const QRect tab = bar()->tabRect(tabOf(name));
+		CHECK(pixel(bar(), QPoint(tab.center().x(), tab.top() + 2)) == QColor(255, 0, 0));
+
+		// The Document List: red, but dimmed
+		bool isListed = false;
+		for (QTreeWidget* list : nppMainWindow()->findChildren<QTreeWidget*>())
+			for (QTreeWidgetItemIterator i(list); *i; ++i)
+				if ((*i)->text(0) == QStringLiteral("f13") || (*i)->text(0) == name)
+				{
+					isListed = true;
+					list->scrollToItem(*i);
+					const QRect row = list->visualItemRect(*i);
+					const QColor c = pixel(list->viewport(), QPoint(row.right() - 3, row.center().y()));
+					CHECK(c.red() > c.green() + 20 && c.green() == c.blue());
+				}
+		CHECK(isListed);
+		picture(QStringLiteral("window"));
+
+		// Cancelled; and all options
+		pick(name, [] { button(QStringLiteral("Cancel"))->click(); });
+		CHECK(id() == 0x1ff0000);
+		pick(name, [&]()
+		{
+			button(QStringLiteral("&>>"))->click();
+			auto* palettes = picker()->findChild<QComboBox*>();
+			auto* cells = picker()->findChild<QWidget*>(QStringLiteral("cells"));
+			CHECK(palettes->count() == 10);
+			for (int i = 0; i < 9; ++i)
+			{
+				palettes->setCurrentIndex(i);
+				emit palettes->activated(i);
+				QTest::qWait(30);
+				CHECK(picker()->rect().contains(cells->geometry()));
+				picture(QStringLiteral("palette%1").arg(i));
+			}
+			picker()->findChildren<QCheckBox*>()[0]->setChecked(true);
+			picker()->findChildren<QCheckBox*>()[1]->setChecked(true);
+			picture(QStringLiteral("marks"));
+			picker()->findChildren<QCheckBox*>()[0]->setChecked(false);
+			picker()->findChild<QLineEdit*>()->setText(QStringLiteral("olive"));
+			picture(QStringLiteral("filter"));
+			picker()->findChild<QLineEdit*>()->clear();
+			palettes->setCurrentIndex(5); // the hexagon, with a white centre
+			emit palettes->activated(5);
+			QTest::qWait(30);
+			const int hexagon = 13 * 29, greys = 35 * 11, width = 555;
+			clickCell(QStringLiteral("cells"), QPoint((width - greys) / 2 + 5, 14 * 29 + 10));
+			clickCell(QStringLiteral("cells"), QPoint((width - hexagon) / 2 + 6 * 29 + 14, 6 * 29 + 14), Qt::ControlModifier);
+			CHECK(QApplication::clipboard()->text() == QStringLiteral("#FFFFFF\nRGB:255,255,255\nHSV:0,0,255\nWhite"));
+			picture(QStringLiteral("chosen"));
+			clickCell(QStringLiteral("newColour"), QPoint(10, 10));
+		});
+		CHECK(id() == 0x1ffffff);
+		pick(name, [] { button(QStringLiteral("&<<"))->click(); picture(QStringLiteral("simple")); button(QStringLiteral("&No color"))->click(); });
+		CHECK(id() == -1);
+
+		// The commands of Notepad++, for shortcuts, and removing in the menu
+		activate(name);
+		send(WM_COMMAND, IDM_VIEW_TAB_COLOUR_2);
+		activate(last);
+		CHECK(id() == 1);
+		CHECK(rightClick(name, removeColour) && id() == -1 && current() == last);
+
+		// View > Tab, which works on the document in view
+		QMenu* view = nullptr;
+		for (QMenu* menu : nppMainWindow()->findChildren<QMenu*>())
+			for (const QAction* action : menu->actions())
+				if (action->data().toInt() == IDM_VIEW_TAB_COLOUR_1 && menu->actions().size() > 10) view = menu;
+		NEED(view);
+		for (int i = 0; i < 2; ++i) // no second entry the next time
+		{
+			view->popup(QPoint(0, 0));
+			QTest::qWait(30);
+			int entries = 0;
+			for (const QAction* action : view->actions())
+			{
+				entries += action->text() == QStringLiteral("Set Tab Color...") && action->isVisible();
+				CHECK(!action->isVisible() || action->data().toInt() <= IDM_VIEW_TAB_COLOUR_NONE || action->data().toInt() > IDM_VIEW_TAB_COLOUR_5);
+			}
+			CHECK(entries == 1);
+			view->close();
+		}
+		bool wasOpen = false;
+		QTimer::singleShot(300, nppMainWindow(), [&]() { if (picker()) { wasOpen = true; button(QStringLiteral("Cancel"))->click(); } });
+		find(view, setColour)->trigger();
+		QTest::qWait(500);
+		CHECK(wasOpen && current() == last);
+
+		// In the session
+		bufferOf(name)->setDocColorId(0x1123456);
+		send(NPPM_SAVECURRENTSESSION, 0, reinterpret_cast<LPARAM>((qEnvironmentVariable("TABS_TEST_SETTINGS") + QStringLiteral("/kept.xml")).toStdWString().c_str()));
+		CHECK(rightClick(name, IDM_FILE_CLOSE) && tabOf(name) == -1);
+		send(NPPM_LOADSESSION, 0, reinterpret_cast<LPARAM>((qEnvironmentVariable("TABS_TEST_SETTINGS") + QStringLiteral("/kept.xml")).toStdWString().c_str()));
+		QTest::qWait(200);
+		CHECK(tabOf(name) != -1 && id() == 0x1123456);
+		activate(last);
+		CHECK(rightClick(name, removeColour) && id() == -1);
+		send(WM_COMMAND, IDM_VIEW_DOCLIST);
+		QTest::qWait(50);
+	}
+
 	void run()
 	{
 		NEED(bar() && bar(true) && bar()->count() == 14);
@@ -118,8 +296,8 @@ namespace
 		CHECK(bufferOf(QStringLiteral("f12.txt"))->isPinned() && !bufferOf(last)->isPinned());
 		CHECK(rightClick(QStringLiteral("f12.txt"), IDM_PINTAB, [](QMenu* menu) { CHECK(find(menu, IDM_PINTAB)->text().startsWith(QStringLiteral("Unpin"))); }));
 		CHECK(!bufferOf(QStringLiteral("f12.txt"))->isPinned() && current() == last);
-		CHECK(rightClick(QStringLiteral("f13.txt"), IDM_VIEW_TAB_COLOUR_2) && current() == last);
-		CHECK(bufferOf(QStringLiteral("f13.txt"))->getDocColorId() == 1 && bufferOf(last)->getDocColorId() == -1);
+		CHECK(rightClick(QStringLiteral("f13.txt"), IDM_EDIT_FILENAMETOCLIP) && current() == last && QApplication::clipboard()->text() == QStringLiteral("f13.txt"));
+		colours(last);
 		CHECK(rightClick(QStringLiteral("f13.txt"), IDM_EDIT_TOGGLEREADONLY) && bufferOf(QStringLiteral("f13.txt"))->getUserReadOnly() && !bufferOf(last)->getUserReadOnly());
 		CHECK(rightClick(QStringLiteral("f12.txt"), IDM_FILE_CLOSE) && current() == last);
 		CHECK(tabOf(QStringLiteral("f12.txt")) == -1 && tabOf(last) != -1 && bar()->count() == 13);

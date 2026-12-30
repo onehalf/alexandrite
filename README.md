@@ -25,7 +25,10 @@ theme, and it lets you try themes and fonts just by pointing at them. It is a pl
 
 - The active tab opens into the text, with no line between them.
 - Unsaved files have an orange name and a small orange square.
-- "Apply Color to Tab" draws a strip along the top instead of tinting the whole tab.
+- A coloured tab gets a strip along the top instead of a tint all over.
+- "Set Tab Color..." opens a copy of CudaText's colour dialog, with nine palettes and over 1,400 named colours, in place
+  of Notepad++'s five fixed colours. The colours are kept in the session. (Started without Alexandrite, Notepad++ shows
+  them as black.)
 - Every shade is worked out from the theme's background, and the text on it is adjusted to stay readable, on light
   themes too.
 
@@ -136,6 +139,7 @@ Qt loads a style from a plugin when `QT_STYLE_OVERRIDE` names it. The launcher s
 | File | What it does |
 |---|---|
 | [`alexandrite.cpp`](alexandrite.cpp) | The style, based on Qt's Fusion. Paints the tabs, and adds the font tools and the tab menu. It asks Notepad++ for colours through the functions that it exports for its plugins. |
+| [`picker.cpp`](picker.cpp) | The colour dialog and its menu entries. The palettes are in [`palettes.cpp`](palettes.cpp). |
 | [`toolbar.cpp`](toolbar.cpp) | Hides and adds toolbar buttons, and paints the gem. |
 | [`window.cpp`](window.cpp) | The settings window. |
 | [`themes.cpp`](themes.cpp) | The tools beside the theme list. Compiled against Notepad++'s own headers. It compares build IDs first and stays off in any other build. |
@@ -164,7 +168,9 @@ The tests run inside the real Notepad++, with throwaway settings and no window. 
 - [Notepad++](https://github.com/notepad-plus-plus/notepad-plus-plus) by Don Ho and contributors.
 - [The Qt port](https://github.com/Alexander-r/notepad-plus-plus) by Alexander-r, without which there would be nothing to style.
 - [CudaText](https://github.com/Alexey-T/CudaText) by Alexey Torgashin. The shape of the tabs follows its
-  [ATTabs](https://github.com/Alexey-T/ATFlatControls).
+  [ATTabs](https://github.com/Alexey-T/ATFlatControls). The colour dialog follows its `cuda_palette` by Andrey
+  Kvichansky; `palettes.cpp` holds that data and is under CudaText's licence, the
+  [MPL 2.0](https://www.mozilla.org/MPL/2.0/).
 - The lettering in the header is [Familjen Grotesk](https://fonts.google.com/specimen/Familjen+Grotesk). The code in the pictures is in
   [JetBrains Mono](https://www.jetbrains.com/lp/mono/).
 

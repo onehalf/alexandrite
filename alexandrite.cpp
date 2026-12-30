@@ -5,6 +5,7 @@
 // ebony.cuda-theme-ui has from its own (#202020), so that theme gives exactly CudaText's tabs.
 
 #include "npp.h"
+#include "picker.h"
 #include "toolbar.h"
 
 #include <QApplication>
@@ -80,23 +81,8 @@ namespace
 	constexpr unsigned int NPPM_GETCURRENTVIEW = NPPMSG + 88;
 	constexpr unsigned int NPPM_GETEDITORDEFAULTBACKGROUNDCOLOR = NPPMSG + 91;
 	constexpr unsigned int NPPM_ISDARKMODEENABLED = NPPMSG + 107;
-	constexpr unsigned int NPPM_GETTABCOLORID = NPPMSG + 114;
 
 	QColor fromColorref(unsigned int c) { return QColor(c & 0xFF, (c >> 8) & 0xFF, (c >> 16) & 0xFF); }
-
-	// View > Tab > Apply Color, in the shade that the menu shows. Invalid if the tab has none.
-	QColor stripColour(const QTabBar* bar, int index)
-	{
-		static const auto parameters = exported<void*()>("_ZN13NppParameters18getInstancePointerEv");
-		static const auto tabColour = exported<unsigned int(void*, int, bool, bool)>("_ZN13NppParameters21getIndividualTabColorEibb");
-		if (!parameters || !tabColour || index < 0)
-			return {};
-		const int view = bar->objectName() == QLatin1String("subTabBar") ? 1 : 0;
-		const int id = static_cast<int>(askNpp(NPPM_GETTABCOLORID, view, index, -1));
-		if (id < 0)
-			return {};
-		return fromColorref(tabColour(parameters(), id, askNpp(NPPM_ISDARKMODEENABLED, 0, 0, 1) != 0, true));
-	}
 
 	qreal luminance(const QColor& c)
 	{
@@ -168,18 +154,6 @@ namespace
 
 	// The tab whose menu is open, if that is not the active one
 	constexpr char menuTabProperty[] = "alexandriteMenuTab";
-
-	// The bar of a view (0 main, 1 sub), if it is on screen
-	QTabBar* barOfView(const QWidget* window, int view)
-	{
-		const QList<QTabBar*> bars = window->findChildren<QTabBar*>();
-		for (QTabBar* bar : bars)
-		{
-			if (docBar(bar) && bar->isVisible() && (bar->objectName() == QLatin1String("subTabBar") ? 1 : 0) == view)
-				return bar;
-		}
-		return nullptr;
-	}
 
 	// Opens the menu of an inactive tab without showing its document. Notepad++ fills that menu in for the current document
 	// and its commands work on the current document. So the clicked one does become current, but only while the menu is
@@ -698,6 +672,8 @@ namespace
 				combo->setProperty("alexandriteThemes", true);
 				QTimer::singleShot(0, combo, [combo]() { addThemeTools(combo); });
 			}
+			if (auto* menu = qobject_cast<QMenu*>(widget))
+				connect(menu, &QMenu::aboutToShow, this, &AlexandriteStyle::prepareMenu, Qt::UniqueConnection);
 			if (qobject_cast<QTabBar*>(widget))
 			{
 				widget->setAttribute(Qt::WA_Hover); // Fusion does not ask for it, and Qt then never tells which tab is under the mouse
@@ -712,6 +688,8 @@ namespace
 		{
 			if (auto* toolbar = qobject_cast<QToolBar*>(widget))
 				disconnect(toolbar, &QToolBar::iconSizeChanged, this, nullptr);
+			if (auto* menu = qobject_cast<QMenu*>(widget))
+				disconnect(menu, &QMenu::aboutToShow, this, nullptr);
 			if (qobject_cast<QTabBar*>(widget))
 				widget->removeEventFilter(this);
 			QProxyStyle::unpolish(widget);
@@ -836,6 +814,17 @@ namespace
 				return drawClose(option, painter);
 			if ((element == PE_IndicatorTabTearLeft || element == PE_IndicatorTabTearRight) && docBar(widget))
 				return; // the jagged edge of a tab scrolled half out of view
+			if (const auto* item = element == PE_PanelItemViewItem ? qstyleoption_cast<const QStyleOptionViewItem*>(option) : nullptr)
+			{
+				const QColor back = documentListColour(widget, item->index);
+				if (back.isValid())
+				{
+					QStyleOptionViewItem copy(*item);
+					copy.backgroundBrush = back;
+					QProxyStyle::drawPrimitive(element, &copy, painter, widget);
+					return;
+				}
+			}
 			if (element == PE_FrameTabBarBase)
 			{
 				if (const QTabBar* bar = docBar(widget))
@@ -870,6 +859,8 @@ namespace
 		}
 
 	private:
+		void prepareMenu() { addTabColour(static_cast<QMenu*>(sender())); }
+
 		// A text view with its tabs right above it
 		static bool isUnderTabs(const QWidget* widget)
 		{
@@ -904,7 +895,7 @@ namespace
 			painter->fillRect(QRect(r.left(), r.top(), 1, side), border);
 			painter->fillRect(QRect(r.right(), r.top(), 1, side), border);
 
-			const QColor strip = stripColour(bar, tab->tabIndex);
+			const QColor strip = tabColour(bar, tab->tabIndex);
 			if (strip.isValid())
 				painter->fillRect(QRect(r.left() + 1, r.top() + 1, r.width() - 2, qRound(stripHeight * device.scale())), strip);
 		}
@@ -1016,6 +1007,17 @@ namespace
 			return key.compare(QLatin1String("alexandrite"), Qt::CaseInsensitive) == 0 ? new AlexandriteStyle : nullptr;
 		}
 	};
+}
+
+QTabBar* barOfView(const QWidget* window, int view)
+{
+	const QList<QTabBar*> bars = window->findChildren<QTabBar*>();
+	for (QTabBar* bar : bars)
+	{
+		if (docBar(bar) && bar->isVisible() && (bar->objectName() == QLatin1String("subTabBar") ? 1 : 0) == view)
+			return bar;
+	}
+	return nullptr;
 }
 
 Sizes Sizes::read()
