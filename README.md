@@ -32,6 +32,13 @@ theme, and it lets you try themes and fonts just by pointing at them. It is a pl
 - Every shade is worked out from the theme's background, and the text on it is adjusted to stay readable, on light
   themes too.
 
+## Tabs down the side
+
+![Vertical tabs: a column of level names to the left of the text, the active one open to it](docs/vertical-tabs.png)
+
+Turn on **Settings > Preferences > Tab Bar > Vertical** and the tabs become a column on the left. The names stay level,
+where Notepad++ on Windows turns them on their side. Everything else works as it does along the top.
+
 ## Point at a theme to try it
 
 ![Moving the mouse down the theme list recolours the editor and the tabs at once; moving it off the list brings the old theme back](docs/theme-preview.gif)
