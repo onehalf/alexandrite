@@ -1,7 +1,9 @@
 <h1>
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/header-candle.png">
-  <img src="docs/header-day.png" width="600" alt="Alexandrite: a Notepad++ style for Linux that follows your theme">
+  <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/header-candle.png">
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/header-day.png">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/header-candle.webp">
+  <img src="docs/header-day.webp" width="600" alt="Alexandrite: a Notepad++ style for Linux that follows your theme">
 </picture>
 </h1>
 
