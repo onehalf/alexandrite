@@ -70,10 +70,19 @@ namespace
 	const QTabBar* docBar(const QWidget* widget)
 	{
 		const auto* bar = qobject_cast<const QTabBar*>(widget);
-		if (!bar || !std::strstr(typeid(*bar).name(), "DocumentTabBar") || bar->shape() != QTabBar::RoundedNorth)
+		if (!bar || !std::strstr(typeid(*bar).name(), "DocumentTabBar") || (bar->shape() != QTabBar::RoundedNorth && bar->shape() != QTabBar::RoundedWest))
 			return nullptr;
 		return bar;
 	}
+
+	// Preferences > Tab Bar > Vertical: a column to the left of the text. As in CudaText the names stay level.
+	bool isColumn(const QTabBar* bar) { return bar->shape() == QTabBar::RoundedWest; }
+
+	// Room at the left of a tab. In a column the strip with the tab's colour is there.
+	int leftPadding(const QTabBar* bar) { return isColumn(bar) ? padding + stripHeight : padding; }
+
+	// How far the tabs are scrolled
+	int scrollOf(const QTabBar* bar) { return isColumn(bar) ? bar->tabRect(0).top() : bar->tabRect(0).left(); }
 
 	// From Notepad_plus_msgs.h
 	constexpr unsigned int NPPMSG = 0x0400 + 1000;
@@ -252,7 +261,7 @@ namespace
 			for (View& view : _views)
 			{
 				if (view.bar)
-					view.scroll = view.bar->tabRect(0).left();
+					view.scroll = scrollOf(view.bar);
 			}
 			activate(_bar->objectName() == QLatin1String("subTabBar") ? 1 : 0, tab);
 			restoreScroll();
@@ -283,10 +292,11 @@ namespace
 			{
 				if (!view.bar || view.bar->count() == 0)
 					continue;
-				const int by = view.scroll - view.bar->tabRect(0).left();
+				const int by = view.scroll - scrollOf(view.bar);
 				if (by == 0)
 					continue;
-				QWheelEvent wheel(QPointF(1, 1), view.bar->mapToGlobal(QPointF(1, 1)), QPoint(by, 0), QPoint(by, 0), Qt::NoButton, Qt::NoModifier,
+				const QPoint delta = isColumn(view.bar) ? QPoint(0, by) : QPoint(by, 0);
+				QWheelEvent wheel(QPointF(1, 1), view.bar->mapToGlobal(QPointF(1, 1)), delta, delta, Qt::NoButton, Qt::NoModifier,
 					Qt::NoScrollPhase, false, Qt::MouseEventNotSynthesized, &device);
 				PlainTabBar::wheel(view.bar, &wheel);
 			}
@@ -762,7 +772,8 @@ namespace
 		QRect subElementRect(SubElement element, const QStyleOption* option, const QWidget* widget) const override
 		{
 			const auto* tab = qstyleoption_cast<const QStyleOptionTab*>(option);
-			if (tab && docBar(widget))
+			const QTabBar* bar = tab ? docBar(widget) : nullptr;
+			if (bar)
 			{
 				const QRect r = tab->rect;
 				if (element == SE_TabBarTabRightButton)
@@ -773,7 +784,7 @@ namespace
 				if (element == SE_TabBarTabLeftButton)
 				{
 					const QSize s = tab->leftButtonSize;
-					return QRect(QPoint(r.left() + padding - 2, r.center().y() + 1 - s.height() / 2), s);
+					return QRect(QPoint(r.left() + leftPadding(bar) - 2, r.center().y() + 1 - s.height() / 2), s);
 				}
 			}
 			return QProxyStyle::subElementRect(element, option, widget);
@@ -797,12 +808,12 @@ namespace
 				return;
 			}
 			QProxyStyle::drawControl(element, option, painter, widget);
-			if (element == CE_ShapedFrame && isUnderTabs(widget)) // the border of the text would close off the active tab
+			if (const QTabBar* tabs = element == CE_ShapedFrame ? tabsAt(widget) : nullptr) // the border of the text would close off the active tab
 			{
 				DevicePixels device(painter);
 				const QRect r = device.map(option->rect);
 				const int height = device.map(QRect(0, 0, 1, pixelMetric(PM_DefaultFrameWidth, option, widget))).height();
-				painter->fillRect(QRect(r.left() + 1, r.top(), r.width() - 2, height), colours().active);
+				painter->fillRect(isColumn(tabs) ? QRect(r.left(), r.top() + 1, height, r.height() - 2) : QRect(r.left() + 1, r.top(), r.width() - 2, height), colours().active);
 			}
 			if (isInMainWindow && element == CE_MenuBarItem && !(option->state & State_Selected)) // its piece of the same line
 				painter->fillRect(QRect(option->rect.left(), option->rect.bottom() - 1, option->rect.width(), 3), option->palette.window());
@@ -832,7 +843,7 @@ namespace
 					DevicePixels device(painter);
 					const QRect r = device.map(bar->rect());
 					painter->fillRect(r, colours().back);
-					painter->fillRect(QRect(r.left(), r.bottom(), r.width(), 1), colours().borderActive);
+					painter->fillRect(textEdge(r, bar), colours().borderActive);
 					return;
 				}
 			}
@@ -854,26 +865,32 @@ namespace
 		{
 			const auto* button = qstyleoption_cast<const QStyleOptionToolButton*>(option);
 			if (control == CC_ToolButton && button && widget && docBar(widget->parentWidget()))
-				return drawScrollArrow(button, painter);
+				return drawScrollArrow(button, painter, docBar(widget->parentWidget()));
 			QProxyStyle::drawComplexControl(control, option, painter, widget);
 		}
 
 	private:
 		void prepareMenu() { addTabColour(static_cast<QMenu*>(sender())); }
 
-		// A text view with its tabs right above it
-		static bool isUnderTabs(const QWidget* widget)
+		// The line of pixels at the side where the text is
+		static QRect textEdge(const QRect& r, const QTabBar* bar)
+		{
+			return isColumn(bar) ? QRect(r.right(), r.top(), 1, r.height()) : QRect(r.left(), r.bottom(), r.width(), 1);
+		}
+
+		// The tabs right above a text view, or right at its left
+		static const QTabBar* tabsAt(const QWidget* widget)
 		{
 			if (!widget || !widget->inherits("ScintillaEditBase"))
-				return false;
+				return nullptr;
 			const QPoint top = widget->mapTo(widget->window(), QPoint(0, 0));
 			for (const int view : { 0, 1 })
 			{
 				const QTabBar* bar = barOfView(widget->window(), view);
-				if (bar && bar->mapTo(bar->window(), QPoint(0, bar->height())) == top)
-					return true;
+				if (bar && bar->mapTo(bar->window(), isColumn(bar) ? QPoint(bar->width(), 0) : QPoint(0, bar->height())) == top)
+					return bar;
 			}
-			return false;
+			return nullptr;
 		}
 
 		static void drawShape(const QStyleOptionTab* tab, QPainter* painter, const QTabBar* bar)
@@ -889,15 +906,27 @@ namespace
 			const QRect r = device.map(tab->rect);
 			painter->fillRect(r, back);
 			if (!isActive) // the active tab is open towards the text
-				painter->fillRect(QRect(r.left(), r.bottom(), r.width(), 1), c.borderActive);
+				painter->fillRect(textEdge(r, bar), c.borderActive);
+			const QColor strip = tabColour(bar, tab->tabIndex);
+			const int stripSize = qRound(stripHeight * device.scale());
+			if (isColumn(bar))
+			{
+				const int length = isActive ? r.width() : r.width() - 1;
+				painter->fillRect(QRect(r.left(), r.top(), 1, r.height()), border);
+				painter->fillRect(QRect(r.left(), r.top(), length, 1), border);
+				if (isActive || tab->tabIndex == bar->count() - 1) // otherwise the next tab has the line
+					painter->fillRect(QRect(r.left(), r.bottom(), length, 1), border);
+				if (strip.isValid())
+					painter->fillRect(QRect(r.left() + 1, r.top() + 1, stripSize, r.height() - 1 - (isActive || tab->tabIndex == bar->count() - 1)), strip);
+				return;
+			}
 			const int side = isActive ? r.height() : r.height() - 1;
 			painter->fillRect(QRect(r.left(), r.top(), r.width(), 1), border);
 			painter->fillRect(QRect(r.left(), r.top(), 1, side), border);
 			painter->fillRect(QRect(r.right(), r.top(), 1, side), border);
 
-			const QColor strip = tabColour(bar, tab->tabIndex);
 			if (strip.isValid())
-				painter->fillRect(QRect(r.left() + 1, r.top() + 1, r.width() - 2, qRound(stripHeight * device.scale())), strip);
+				painter->fillRect(QRect(r.left() + 1, r.top() + 1, r.width() - 2, stripSize), strip);
 		}
 
 		static void drawLabel(const QStyleOptionTab* tab, QPainter* painter, const QTabBar* bar)
@@ -909,9 +938,9 @@ namespace
 				return button && !button->isHidden();
 			};
 
-			QRect text = tab->rect.adjusted(padding, 0, -padding, 0);
+			QRect text = tab->rect.adjusted(leftPadding(bar), 0, -padding, 0);
 			if (isShown(QTabBar::LeftSide))
-				text.setLeft(tab->rect.left() + padding + tab->leftButtonSize.width() + 1);
+				text.setLeft(tab->rect.left() + leftPadding(bar) + tab->leftButtonSize.width() + 1);
 			if (isShown(QTabBar::RightSide))
 				text.setRight(tab->rect.right() - closeCentre - closeSize / 2 - 3);
 
@@ -978,22 +1007,25 @@ namespace
 				QPoint(x1 + line, y2), QPoint(x1, y2), QPoint(x1, y2 - line) }));
 		}
 
-		static void drawScrollArrow(const QStyleOptionToolButton* button, QPainter* painter)
+		static void drawScrollArrow(const QStyleOptionToolButton* button, QPainter* painter, const QTabBar* bar)
 		{
 			DevicePixels device(painter);
 			const QRect r = device.map(button->rect);
 			painter->fillRect(r, colours().back);
-			painter->fillRect(QRect(r.left(), r.bottom(), r.width(), 1), colours().borderActive);
+			painter->fillRect(textEdge(r, bar), colours().borderActive);
 
 			const bool isEnabled = button->state & State_Enabled;
 			const bool isOver = isEnabled && (button->state & State_MouseOver);
 			const qreal h = 4 * device.scale();
-			const qreal w = (button->arrowType == Qt::LeftArrow) ? -h / 2 : h / 2;
+			const qreal w = (button->arrowType == Qt::LeftArrow || button->arrowType == Qt::UpArrow) ? -h / 2 : h / 2;
 			const QPointF c = QRectF(r).center();
 			painter->setRenderHint(QPainter::Antialiasing);
 			painter->setPen(Qt::NoPen);
 			painter->setBrush(isOver ? colours().arrowOver : isEnabled ? colours().x : colours().over);
-			painter->drawPolygon(QPolygonF({ c + QPointF(-w, -h), c + QPointF(w, 0), c + QPointF(-w, h) }));
+			if (isColumn(bar))
+				painter->drawPolygon(QPolygonF({ c + QPointF(-h, -w), c + QPointF(0, w), c + QPointF(h, -w) }));
+			else
+				painter->drawPolygon(QPolygonF({ c + QPointF(-w, -h), c + QPointF(w, 0), c + QPointF(-w, h) }));
 		}
 	};
 

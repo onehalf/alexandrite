@@ -7,6 +7,7 @@
 #include "Parameters.h"
 #include "NppControls.h"
 #include "menuCmdID.h"
+#include "resource.h"
 
 #include <QAction>
 #include <QApplication>
@@ -45,7 +46,9 @@ namespace
 	}
 	QString current() { return QString::fromWCharArray(reinterpret_cast<Buffer*>(send(NPPM_GETCURRENTBUFFERID))->getFileName()); }
 	void activate(const QString& name, bool isSub = false) { send(NPPM_ACTIVATEDOC, isSub, tabOf(name, isSub)); QTest::qWait(30); }
-	int scroll() { return bar()->tabRect(0).left(); }
+	const bool isColumn = qEnvironmentVariableIsSet("TABS_TEST_VERTICAL"); // all of it again with vertical tabs
+	int scrollOf(const QTabBar* tabs) { return isColumn ? tabs->tabRect(0).top() : tabs->tabRect(0).left(); }
+	int scroll() { return scrollOf(bar()); }
 
 	// The entries of Alexandrite have no command
 	constexpr int setColour = -1, removeColour = -2;
@@ -74,18 +77,20 @@ namespace
 		for (const bool isLeft : { true, false }) // into view, as a user would
 		{
 			auto* arrow = tabs->findChild<QToolButton*>(isLeft ? QStringLiteral("ScrollLeftButton") : QStringLiteral("ScrollRightButton"));
-			for (int i = 0; arrow && i < 20 && (isLeft ? tabs->tabRect(tab).left() < 0 : tabs->tabRect(tab).center().x() > tabs->width() - 60); ++i)
+			for (int i = 0; arrow && i < 20 && (isColumn
+				? (isLeft ? tabs->tabRect(tab).top() < 0 : tabs->tabRect(tab).center().y() > tabs->height() - 50)
+				: (isLeft ? tabs->tabRect(tab).left() < 0 : tabs->tabRect(tab).center().x() > tabs->width() - 60)); ++i)
 				arrow->click();
 		}
-		const int before = tabs->tabRect(0).left();
+		const int before = scrollOf(tabs);
 		bool hadMenu = false;
 		QTimer::singleShot(100, nppMainWindow(), [&]()
 		{
 			auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
 			if (!menu) return;
 			hadMenu = true;
-			if (tabs->tabRect(0).left() != before) std::printf("scroll of %s: %d, was %d, width %d, last tab ends at %d\n", qPrintable(name), tabs->tabRect(0).left(), before, tabs->width(), tabs->tabRect(tabs->count() - 1).right());
-			CHECK(tabs->tabRect(0).left() == before);
+			if (scrollOf(tabs) != before) std::printf("scroll of %s: %d, was %d, width %d, last tab ends at %d\n", qPrintable(name), scrollOf(tabs), before, tabs->width(), tabs->tabRect(tabs->count() - 1).right());
+			CHECK(scrollOf(tabs) == before);
 			if (look) look(menu);
 			QAction* action = command ? find(menu, command) : nullptr;
 			if (!action) { QTest::keyClick(menu, Qt::Key_Escape); return; }
@@ -176,7 +181,7 @@ namespace
 		});
 		CHECK(id() == 0x1ff0000 && bufferOf(last)->getDocColorId() == -1 && current() == last);
 		const QRect tab = bar()->tabRect(tabOf(name));
-		CHECK(pixel(bar(), QPoint(tab.center().x(), tab.top() + 2)) == QColor(255, 0, 0));
+		CHECK(pixel(bar(), isColumn ? QPoint(tab.left() + 2, tab.center().y()) : QPoint(tab.center().x(), tab.top() + 2)) == QColor(255, 0, 0));
 
 		// The Document List: red, but dimmed
 		bool isListed = false;
@@ -279,8 +284,23 @@ namespace
 	void run()
 	{
 		NEED(bar() && bar(true) && bar()->count() == 14);
-		nppMainWindow()->resize(1100, 600);
+		nppMainWindow()->resize(1100, isColumn ? 400 : 600);
+		if (isColumn)
+		{
+			NppParameters::getInstance().getNppGUI()._tabStatus |= TAB_VERTICAL;
+			send(NPPM_INTERNAL_VERTICALTABBAR);
+		}
 		QTest::qWait(100);
+		if (isColumn)
+		{
+			CHECK(bar()->tabRect(1).topLeft() == bar()->tabRect(0).topLeft() + QPoint(0, bar()->tabRect(0).height()));
+			CHECK(bar()->tabRect(0).width() == bar()->width() && bar()->width() > 3 * bar()->tabRect(0).height());
+			const QRect active = bar()->tabRect(bar()->currentIndex());
+			const QPoint edge = bar()->mapTo(nppMainWindow(), QPoint(bar()->width(), active.center().y()));
+			const QColor text = pixel(nppMainWindow(), edge + QPoint(4, 0));
+			CHECK(pixel(nppMainWindow(), edge) == pixel(nppMainWindow(), edge - QPoint(1, 0))); // no line between the active tab and the text
+			std::printf("next to the active tab: %s, margin %s\n", qPrintable(pixel(nppMainWindow(), edge).name()), qPrintable(text.name()));
+		}
 		const QString last = QStringLiteral("f14.txt");
 		activate(last);
 		NEED(current() == last && scroll() < 0);
