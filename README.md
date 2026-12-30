@@ -1,11 +1,11 @@
 <h1>
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/hero-candle.png">
-  <img src="docs/hero-day.png" alt="Alexandrite: a Notepad++ style for Linux whose tabs take their colour from your theme. One editor window is cut into facets, each in another theme.">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/header-candle.png">
+  <img src="docs/header-day.png" width="600" alt="Alexandrite: a Notepad++ style for Linux that follows your theme">
 </picture>
 </h1>
 
-Alexandrite is a gemstone that is green in daylight and red by candlelight. This one is a Qt style for the
+Alexandrite is a gemstone that is blue-green in daylight and purple-red by candlelight. This one is a Qt style for the
 [Notepad++ port to Linux](https://github.com/Alexander-r/notepad-plus-plus). Its tabs change colour with your editor
 theme, and it lets you try themes and fonts just by pointing at them. It is a plugin, so Notepad++ itself is not modified.
 
@@ -165,8 +165,7 @@ The tests run inside the real Notepad++, with throwaway settings and no window. 
 - [The Qt port](https://github.com/Alexander-r/notepad-plus-plus) by Alexander-r, without which there would be nothing to style.
 - [CudaText](https://github.com/Alexey-T/CudaText) by Alexey Torgashin. The shape of the tabs follows its
   [ATTabs](https://github.com/Alexey-T/ATFlatControls).
-- The lettering in the header is [Tilt Prism](https://fonts.google.com/specimen/Tilt+Prism), with
-  [Familjen Grotesk](https://fonts.google.com/specimen/Familjen+Grotesk). The code in the pictures is in
+- The lettering in the header is [Familjen Grotesk](https://fonts.google.com/specimen/Familjen+Grotesk). The code in the pictures is in
   [JetBrains Mono](https://www.jetbrains.com/lp/mono/).
 
 ## Licence
