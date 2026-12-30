@@ -129,7 +129,7 @@ To match the pictures, open **Settings > Preferences**:
 ## Disclaimer
 
 > [!WARNING]
-> **This is version 0.1.0 of a hobby project.** It has been used on very few computers. It reaches into the internals of
+> **This is version 0.2.0 of a hobby project.** It has been used on very few computers. It reaches into the internals of
 > an editor that is itself a young port, so it can crash that editor. Keep backups of anything you care about. It comes
 > with no warranty of any kind; see sections 15 to 17 of the [licence](LICENSE).
 
