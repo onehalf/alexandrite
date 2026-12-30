@@ -12,7 +12,6 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QPainter>
-#include <QPainterPath>
 #include <QRegularExpression>
 
 #include <algorithm>
@@ -26,6 +25,8 @@ namespace
 	constexpr char keyProperty[] = "alexandriteKey";
 	constexpr unsigned int WM_COMMAND = 0x0111;
 	constexpr int IDM_SETTING_PREFERENCE = 48011;
+	constexpr int IDM_VIEW_DOC_MAP = 44080;
+	constexpr int IDM_SEARCH_FIND = 43001;
 
 	QKeySequence settingsKeys() { return QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_A); }
 
@@ -120,65 +121,139 @@ namespace
 		}
 	}
 
-	// An icon painted in the colours of the moment, so it follows dark mode and is sharp in any size
+	// How the icons of Notepad++ look now. Preferences > Toolbar has outlined and filled sets, and other colours for them.
+	struct IconLook
+	{
+		QColor main, accent;
+		bool isFilled = false;
+	};
+
+	// The colour that most of an icon has, invalid for the many-coloured ones of the standard set
+	QColor mainColour(const QImage& image, qreal* covered = nullptr)
+	{
+		QHash<QRgb, int> counts;
+		int all = 0;
+		for (int y = 0; y < image.height(); ++y)
+		{
+			for (int x = 0; x < image.width(); ++x)
+			{
+				if (qAlpha(image.pixel(x, y)) < 250)
+					continue;
+				++counts[image.pixel(x, y) | 0xFF000000];
+				++all;
+			}
+		}
+		if (covered)
+			*covered = static_cast<qreal>(all) / qMax(1, image.width() * image.height());
+		const auto most = std::max_element(counts.cbegin(), counts.cend());
+		return most != counts.cend() && *most * 2 > all ? QColor(most.key()) : QColor();
+	}
+
+	// Read from two of the icons: the document map has only the main colour, and the lens of Find has the accent
+	IconLook iconLook()
+	{
+		QIcon map, find;
+		const QWidget* window = nppWindow();
+		const auto* toolbar = window ? window->findChild<QToolBar*>(QStringLiteral("mainToolBar")) : nullptr;
+		const QList<QAction*> actions = toolbar ? toolbar->actions() : QList<QAction*>();
+		for (const QAction* action : actions)
+		{
+			if (action->data().toInt() == IDM_VIEW_DOC_MAP)
+				map = action->icon();
+			else if (action->data().toInt() == IDM_SEARCH_FIND)
+				find = action->icon();
+		}
+
+		static QPair<qint64, qint64> known(-1, -1);
+		static IconLook look;
+		const QPalette palette = QApplication::palette();
+		const bool isDark = palette.color(QPalette::Window).lightness() < 128;
+		const QPair<qint64, qint64> now(map.cacheKey(), find.cacheKey());
+		if (map.isNull() || find.isNull() || now != known)
+		{
+			known = now;
+			qreal covered = 0;
+			const auto imageOf = [](const QIcon& icon) { return icon.pixmap(QSize(32, 32), 1.0).toImage().convertToFormat(QImage::Format_ARGB32); };
+			look.main = map.isNull() ? QColor() : mainColour(imageOf(map), &covered);
+			look.accent = find.isNull() ? QColor() : mainColour(imageOf(find));
+			look.isFilled = look.main.isValid() && covered > 0.35;
+		}
+		// The standard set, or a set of the user
+		IconLook result = look;
+		if (!result.main.isValid() || !result.accent.isValid())
+			result = { isDark ? QColor(0xDE, 0xDE, 0xDE) : QColor(0x21, 0x21, 0x21), isDark ? QColor(0x4C, 0xC2, 0xFF) : QColor(0x00, 0x78, 0xD4), false };
+		return result;
+	}
+
+	// An icon in the manner of those of Notepad++. Painted when it is needed, so it follows them and is sharp in any size.
 	class PaintedIcon : public QIconEngine
 	{
 	public:
-		QPixmap pixmap(const QSize& size, QIcon::Mode mode, QIcon::State state) override
+		void paint(QPainter* painter, const QRect& rect, QIcon::Mode mode, QIcon::State state) override
+		{
+			const qreal ratio = painter->device()->devicePixelRatio();
+			painter->drawPixmap(rect, pixmap(rect.size() * ratio, mode, state));
+		}
+		QPixmap pixmap(const QSize& size, QIcon::Mode mode, QIcon::State) override
 		{
 			QPixmap picture(size);
 			picture.fill(Qt::transparent);
 			QPainter painter(&picture);
-			paint(&painter, QRect(QPoint(0, 0), size), mode, state);
+			painter.setRenderHint(QPainter::Antialiasing);
+			if (mode == QIcon::Disabled)
+				painter.setOpacity(0.35);
+			const qreal side = qMin(size.width(), size.height());
+			painter.translate(size.width() / 2.0, size.height() / 2.0);
+			draw(painter, side, qMax(1.0, side / 18), iconLook());
 			return picture;
 		}
 
 	protected:
-		static QColor textColour(QIcon::Mode mode, qreal opacity = 1)
-		{
-			QColor colour = QApplication::palette().color(QPalette::Active, QPalette::WindowText);
-			colour.setAlphaF(static_cast<float>(mode == QIcon::Disabled ? opacity * 0.4 : opacity));
-			return colour;
-		}
-		static bool isDark() { return QApplication::palette().color(QPalette::Window).lightness() < 128; }
+		// The middle is at 0, 0
+		virtual void draw(QPainter& painter, qreal side, qreal line, const IconLook& look) const = 0;
 	};
 
-	// A cut stone: quiet like the text, and under the mouse blue-green in light mode and purple-red in dark mode,
-	// as alexandrite is in daylight and by candlelight
+	// A cut stone
 	class GemIcon final : public PaintedIcon
 	{
 	public:
 		QIconEngine* clone() const override { return new GemIcon(*this); }
-		void paint(QPainter* painter, const QRect& rect, QIcon::Mode mode, QIcon::State) override
-		{
-			const qreal side = qMin(rect.width(), rect.height());
-			const auto at = [&](qreal x, qreal y) { return QRectF(rect).center() + QPointF(x * side, y * side); };
-			const QPointF left = at(-0.33, -0.08), right = at(0.33, -0.08), tip = at(0, 0.31);
-			const QPointF topLeft = at(-0.19, -0.27), topRight = at(0.19, -0.27), innerLeft = at(-0.12, -0.08), innerRight = at(0.12, -0.08);
 
-			const bool isOver = mode == QIcon::Active || mode == QIcon::Selected;
-			const QColor lit = isDark() ? QColor(0xC0, 0x6A, 0x9C) : QColor(0x1F, 0x7F, 0x86);
-			const QColor line = isOver ? lit : textColour(mode, 0.6);
-			painter->save();
-			painter->setRenderHint(QPainter::Antialiasing);
-			if (isOver)
+	protected:
+		void draw(QPainter& painter, qreal side, qreal line, const IconLook& look) const override
+		{
+			const auto at = [side](qreal x, qreal y) { return QPointF(x * side, y * side); };
+			const QPointF left = at(-0.41, -0.09), right = at(0.41, -0.09), tip = at(0, 0.38);
+			const QPointF topLeft = at(-0.24, -0.34), topRight = at(0.24, -0.34), innerLeft = at(-0.16, -0.09), innerRight = at(0.16, -0.09);
+			const QPolygonF outline({ topLeft, topRight, right, tip, left });
+			const QPolygonF front({ innerLeft, innerRight, tip });
+			const auto pen = [line](const QColor& colour) { return QPen(colour, line, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin); };
+
+			if (look.isFilled)
 			{
-				QColor fill = lit;
-				fill.setAlphaF(0.3f);
-				painter->setPen(Qt::NoPen);
-				painter->setBrush(fill);
-				painter->drawPolygon(QPolygonF({ topLeft, topRight, right, tip, left }));
+				painter.setPen(pen(look.main));
+				painter.setBrush(look.main);
+				painter.drawPolygon(outline);
+				painter.setPen(Qt::NoPen);
+				painter.setBrush(look.accent);
+				painter.drawPolygon(front);
+				painter.setCompositionMode(QPainter::CompositionMode_Clear); // the facets are apart, as the folds of the map
+				painter.setPen(pen(Qt::black));
+				painter.setBrush(Qt::NoBrush);
+				painter.drawLine(at(-0.5, -0.09), at(0.5, -0.09));
+				painter.drawPolyline(QPolygonF({ innerLeft, tip, innerRight }));
+				return;
 			}
-			painter->setPen(QPen(line, qMax(1.0, side / 20), Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-			painter->setBrush(Qt::NoBrush);
-			painter->drawPolygon(QPolygonF({ topLeft, topRight, right, tip, left }));
-			painter->drawLine(left, right);
-			painter->drawPolyline(QPolygonF({ topLeft, innerLeft, tip, innerRight, topRight }));
-			painter->restore();
+			painter.setPen(pen(look.accent));
+			painter.drawPolygon(front);
+			painter.setPen(pen(look.main));
+			painter.drawLine(left, innerLeft);
+			painter.drawLine(innerRight, right);
+			painter.drawPolygon(outline);
 		}
 	};
 
-	// Most menu commands have no icon. They get their initials in a frame.
+	// Most menu commands have no icon. They get their initials in a frame, like the X of Close.
 	class InitialsIcon final : public PaintedIcon
 	{
 	public:
@@ -192,22 +267,24 @@ namespace
 				_initials = words[0].left(1).toUpper() + words[0].mid(1, 1).toLower();
 		}
 		QIconEngine* clone() const override { return new InitialsIcon(*this); }
-		void paint(QPainter* painter, const QRect& rect, QIcon::Mode mode, QIcon::State) override
+
+	protected:
+		void draw(QPainter& painter, qreal side, qreal line, const IconLook& look) const override
 		{
-			const qreal side = qMin(rect.width(), rect.height());
-			QRectF frame(0, 0, side * 0.84, side * 0.84);
-			frame.moveCenter(QRectF(rect).center());
-			painter->save();
-			painter->setRenderHint(QPainter::Antialiasing);
-			painter->setPen(QPen(textColour(mode, 0.45), qMax(1.0, side / 24)));
-			painter->drawRoundedRect(frame, side * 0.12, side * 0.12);
+			const qreal half = side * 0.44 - line / 2;
+			const QRectF frame(-half, -half, 2 * half, 2 * half);
+			painter.setPen(QPen(look.main, line));
+			if (look.isFilled)
+				painter.setBrush(look.main);
+			painter.drawRoundedRect(frame, side * 0.1, side * 0.1);
 			QFont font = QApplication::font();
-			font.setPixelSize(qMax(6, qRound(side * 0.46)));
+			font.setPixelSize(qMax(6, qRound(side * 0.48)));
 			font.setWeight(QFont::DemiBold);
-			painter->setFont(font);
-			painter->setPen(textColour(mode));
-			painter->drawText(frame, Qt::AlignCenter, _initials);
-			painter->restore();
+			painter.setFont(font);
+			painter.setPen(look.accent);
+			if (look.isFilled)
+				painter.setCompositionMode(QPainter::CompositionMode_Clear);
+			painter.drawText(frame, Qt::AlignCenter, _initials);
 		}
 
 	private:
