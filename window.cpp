@@ -137,6 +137,17 @@ SettingsWindow::SettingsWindow(QWidget* parent) : QDialog(parent), _before(value
 
 	if (ToolbarTools* tools = ToolbarTools::instance())
 		connect(tools, &ToolbarTools::changed, this, [this]() { load(); });
+	if (ToolbarTools* tools = ToolbarTools::instance())
+	{
+		connect(tools, &ToolbarTools::iconsChanged, this, [this, tools]()
+		{
+			for (const ToolbarTools::Button& button : tools->buttons())
+			{
+				if (QCheckBox* box = _buttonBoxes.value(button.key))
+					box->setIcon(button.icon);
+			}
+		});
+	}
 	load();
 	_search->setFocus();
 }

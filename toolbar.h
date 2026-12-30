@@ -47,6 +47,7 @@ public:
 	bool eventFilter(QObject* object, QEvent* event) override;
 
 signals:
+	void iconsChanged(); // Notepad++ has given its buttons other icons
 	void changed(); // the buttons are others, also when that was not done in the settings window
 
 private:
@@ -60,6 +61,7 @@ private:
 	static inline ToolbarTools* _instance = nullptr;
 	QToolBar* _toolbar;
 	QTimer _later;
+	QTimer _repaint;
 	bool _isRefreshing = false;
 	QList<QAction*> _added;
 	QAction* _addedSeparator = nullptr;

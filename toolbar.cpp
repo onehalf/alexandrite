@@ -307,12 +307,30 @@ ToolbarTools::ToolbarTools(QToolBar* toolbar) : QObject(toolbar), _toolbar(toolb
 	_later.setInterval(0); // Notepad++ is still filling in the toolbar and the menus
 	connect(&_later, &QTimer::timeout, this, &ToolbarTools::refresh);
 	_later.start();
+	_repaint.setSingleShot(true);
+	_repaint.setInterval(0); // once for all the icons
+	connect(&_repaint, &QTimer::timeout, this, [this]()
+	{
+		for (QAction* action : _added + QList<QAction*>{ _gem })
+		{
+			if (QWidget* button = action ? _toolbar->widgetForAction(action) : nullptr)
+				button->update();
+		}
+		emit iconsChanged();
+	});
 }
 
 bool ToolbarTools::eventFilter(QObject* object, QEvent* event)
 {
 	if (object == _toolbar && event->type() == QEvent::ActionAdded && !_isRefreshing)
 		_later.start();
+	else if (object == _toolbar && event->type() == QEvent::ActionChanged && !_isRefreshing)
+	{
+		// Notepad++ gives each of its buttons a new icon when the colour or the set changes, and Qt repaints only those
+		const QAction* action = static_cast<QActionEvent*>(event)->action();
+		if (action->data().toInt() == IDM_SEARCH_FIND || action->data().toInt() == IDM_VIEW_DOC_MAP)
+			_repaint.start();
+	}
 	else if (object == _toolbar && event->type() == QEvent::ContextMenu)
 	{
 		// A button that has a menu of its own keeps it; the others pass the click on to here

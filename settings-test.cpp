@@ -7,6 +7,7 @@
 #include "Parameters.h"
 #include "NppControls.h"
 #include "menuCmdID.h"
+#include "resource.h"
 
 #include <QAction>
 #include <QApplication>
@@ -204,6 +205,33 @@ namespace
 		::SendMessage(editor, 2181, 0, reinterpret_cast<LPARAM>("word   ")); // SCI_SETTEXT
 		added->trigger();
 		CHECK(::SendMessage(editor, 2006, 0, 0) == 4); // SCI_GETLENGTH
+
+		// Another icon colour in Preferences: the gem and the added buttons are painted again too
+		struct Paints final : QObject
+		{
+			int count = 0;
+			bool eventFilter(QObject*, QEvent* event) override { count += event->type() == QEvent::Paint; return false; }
+		} gemPaints, addedPaints;
+		const auto hasRed = [](const QIcon& icon)
+		{
+			const QImage image = icon.pixmap(QSize(48, 48), 1.0).toImage();
+			for (int y = 0; y < image.height(); ++y)
+				for (int x = 0; x < image.width(); ++x)
+					if (image.pixelColor(x, y) == QColor(0xE8, 0x11, 0x23)) return true;
+			return false;
+		};
+		::SendMessage(nppMainWindow(), NPPM_INTERNAL_TOOLBARENLARGE, TRUE, 0);
+		QTest::qWait(100);
+		gem = named(QStringLiteral("Customize"));
+		added = named(QStringLiteral("Trim Trailing Space"));
+		NEED(gem && added);
+		toolbar()->widgetForAction(gem)->installEventFilter(&gemPaints);
+		toolbar()->widgetForAction(added)->installEventFilter(&addedPaints);
+		NppParameters::getInstance().getNppGUI()._tbIconInfo._tbColor = FluentColor::red;
+		::SendMessage(nppMainWindow(), NPPM_INTERNAL_TOOLBARENLARGE, TRUE, 0);
+		QTest::qWait(100);
+		CHECK(gemPaints.count > 0 && addedPaints.count > 0);
+		CHECK(hasRed(gem->icon()) && hasRed(added->icon()) && hasRed(box(QStringLiteral("Find..."))->icon()));
 
 		// Sizes at once, and only the large icons
 		NEED(spin(QStringLiteral("Icon size")) && spin(QStringLiteral("Tab width")) && spin(QStringLiteral("Tab text size")));
