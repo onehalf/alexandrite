@@ -164,6 +164,7 @@ namespace
 		const QString name = QStringLiteral("f13.txt");
 		const auto id = [&]() { return bufferOf(name)->getDocColorId(); };
 		send(WM_COMMAND, IDM_VIEW_DOCLIST);
+		QTest::qWait(100); // the panel gets its final width a moment later, and the tabs with it
 
 		CHECK(rightClick(name, 0, [](QMenu* menu)
 		{
