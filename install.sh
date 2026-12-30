@@ -3,9 +3,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 set -eu
 
-# The state of the port that this version of Alexandrite was made and tested with
-npp_url=https://github.com/Alexander-r/notepad-plus-plus.git
-npp_commit=105b758
+# The Qt port with fixes that it does not have yet, in the state that this version of Alexandrite was tested with
+npp_url=https://github.com/onehalf/notepad-plus-plus.git
+npp_commit=4426d67eee58a97d2bea11e60205bede5f2615ba
 
 here=$(dirname "$(readlink -f "$0")")
 prefix=${PREFIX:-$HOME/.local}
@@ -66,6 +66,7 @@ if [ $mode = full ]; then
 	src=$work/npp-src
 	echo "==> Getting the Qt port of Notepad++ ($npp_commit)"
 	[ -d "$src/.git" ] || git clone --filter=blob:none --no-checkout "$npp_url" "$src"
+	git -C "$src" remote set-url origin "$npp_url" # version 0.1.0 used another one
 	git -C "$src" cat-file -e "$npp_commit^{commit}" 2>/dev/null || git -C "$src" fetch origin
 	git -C "$src" -c advice.detachedHead=false checkout --quiet "$npp_commit"
 

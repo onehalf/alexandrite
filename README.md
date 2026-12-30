@@ -86,7 +86,9 @@ cd alexandrite
 ./install.sh
 ```
 
-That builds the Qt port of Notepad++ together with Alexandrite, which takes a few minutes. It goes into `~/.local`, so
+That builds the Qt port of Notepad++ together with Alexandrite, which takes a few minutes. It uses
+[a fork of the port](https://github.com/onehalf/notepad-plus-plus/tree/local-fixes) with bug fixes that the port itself
+does not have yet, among them the one that vertical tabs need. It goes into `~/.local`, so
 it needs no root and leaves an installed Notepad++ alone. Start **Notepad++ (Alexandrite)** from your applications menu,
 or run `~/.local/bin/npp-alexandrite`.
 
@@ -97,6 +99,7 @@ or run `~/.local/bin/npp-alexandrite`.
 ```
 
 This has everything except the tools beside the theme list. Those fit only the exact Notepad++ they were compiled with.
+Vertical tabs need [a fix](https://github.com/Alexander-r/notepad-plus-plus/issues/18) that your Notepad++ may not have.
 
 **Update:** `git pull && ./install.sh`. **Remove:** `./install.sh --uninstall`, which leaves your Notepad++ settings in place.
 
@@ -133,7 +136,8 @@ To match the pictures, open **Settings > Preferences**:
 - Unofficial. It is not made, endorsed or supported by the [Notepad++](https://notepad-plus-plus.org) project, by the
   author of the Qt port, or by CudaText. Their names belong to their owners.
 - Please report problems with Alexandrite [here](https://github.com/onehalf/alexandrite/issues), not to them. If it
-  also happens with `ALEXANDRITE_OFF=1 npp-alexandrite`, which leaves the style out, it belongs to the
+  also happens with `ALEXANDRITE_OFF=1 npp-alexandrite`, which leaves the style out, it comes from the Qt port or from
+  the fixes in the fork. Report that here too, unless you see it in the unmodified
   [Qt port](https://github.com/Alexander-r/notepad-plus-plus/issues).
 - It does nothing for the Windows version of Notepad++.
 - Tested on X11. Wayland has not been tested yet.
@@ -150,7 +154,7 @@ Qt loads a style from a plugin when `QT_STYLE_OVERRIDE` names it. The launcher s
 | [`toolbar.cpp`](toolbar.cpp) | Hides and adds toolbar buttons, and paints the gem. |
 | [`window.cpp`](window.cpp) | The settings window. |
 | [`themes.cpp`](themes.cpp) | The tools beside the theme list. Compiled against Notepad++'s own headers. It compares build IDs first and stays off in any other build. |
-| [`install.sh`](install.sh) | Builds and installs. The version of the Qt port is pinned to [`105b758`](https://github.com/Alexander-r/notepad-plus-plus/commit/105b758), the one this release was tested with. |
+| [`install.sh`](install.sh) | Builds and installs. The version of the Qt port is pinned to [`4426d67`](https://github.com/onehalf/notepad-plus-plus/commit/4426d67), the one this release was tested with. |
 
 If an update of Notepad++ renames something that Alexandrite looks for, that feature stops and Notepad++ goes back to
 its own look there.
