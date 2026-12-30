@@ -1,0 +1,274 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Tests of toolbar.cpp and window.cpp inside the real Notepad++: test-settings preloads this. Runs once the window is
+// up, then exits with the result. SETTINGS_TEST_PICTURES names a folder for pictures of the window.
+
+#include "Buffer.h"
+#include "Notepad_plus_msgs.h"
+#include "Parameters.h"
+#include "NppControls.h"
+#include "menuCmdID.h"
+
+#include <QAction>
+#include <QApplication>
+#include <QCheckBox>
+#include <QCompleter>
+#include <QContextMenuEvent>
+#include <QDialog>
+#include <QLineEdit>
+#include <QMenu>
+#include <QMenuBar>
+#include <QPushButton>
+#include <QScreen>
+#include <QSettings>
+#include <QSlider>
+#include <QSpinBox>
+#include <QTabBar>
+#include <QTabWidget>
+#include <QTest>
+#include <QTimer>
+#include <QToolBar>
+#include <QToolButton>
+
+#include <cstdio>
+#include <unistd.h>
+
+namespace
+{
+	int failures = 0;
+	#define CHECK(condition) do { if (!(condition)) { ++failures; std::printf("FAIL  line %d: %s\n", __LINE__, #condition); } } while (false)
+	#define NEED(condition) do { if (!(condition)) { ++failures; std::printf("FAIL  line %d: %s (stopped)\n", __LINE__, #condition); return; } } while (false)
+
+	QToolBar* toolbar() { return nppMainWindow()->findChild<QToolBar*>(QStringLiteral("mainToolBar")); }
+	QTabBar* tabs() { return nppMainWindow()->findChild<QTabBar*>(QStringLiteral("mainTabBar")); }
+	QDialog* window() { return nppMainWindow()->findChild<QDialog*>(QStringLiteral("alexandriteSettings")); }
+	QAction* button(int command)
+	{
+		for (QAction* action : toolbar()->actions())
+			if (action->data().toInt() == command) return action;
+		return nullptr;
+	}
+	QAction* named(const QString& tip)
+	{
+		for (QAction* action : toolbar()->actions())
+			if (action->toolTip().startsWith(tip) && !action->isSeparator()) return action;
+		return nullptr;
+	}
+	QCheckBox* box(const QString& text)
+	{
+		for (QCheckBox* found : window()->findChildren<QCheckBox*>())
+			if (found->text() == text && found->isVisibleTo(window())) return found;
+		return nullptr;
+	}
+	QPushButton* push(const QString& text)
+	{
+		for (QPushButton* found : window()->findChildren<QPushButton*>())
+			if (found->text() == text) return found;
+		return nullptr;
+	}
+	QSpinBox* spin(const QString& name)
+	{
+		for (QSpinBox* found : window()->findChildren<QSpinBox*>())
+			if (found->accessibleName() == name) return found;
+		return nullptr;
+	}
+	QVariant saved(const char* key)
+	{
+		return QSettings(qEnvironmentVariable("SETTINGS_TEST_SETTINGS") + QStringLiteral("/alexandrite.ini"), QSettings::IniFormat).value(QLatin1String(key));
+	}
+	bool separatorsAreTidy()
+	{
+		bool wasSeparator = true; // none at the start
+		for (const QAction* action : toolbar()->actions())
+		{
+			if (!action->isVisible() || (action->text().isEmpty() && !action->isSeparator() && !action->data().isValid())) continue;
+			if (action->isSeparator() && wasSeparator) return false;
+			wasSeparator = action->isSeparator();
+		}
+		return true;
+	}
+	void picture(const QString& name)
+	{
+		const QString folder = qEnvironmentVariable("SETTINGS_TEST_PICTURES");
+		if (folder.isEmpty()) return;
+		QTest::qWait(150);
+		if (window()) window()->grab().save(folder + QLatin1Char('/') + name + QStringLiteral(".png"));
+		if (const QPixmap screen = nppMainWindow()->screen()->grabWindow(0); !screen.isNull())
+			screen.save(folder + QLatin1Char('/') + name + QStringLiteral("-screen.png"));
+		nppMainWindow()->grab().save(folder + QLatin1Char('/') + name + QStringLiteral("-main.png"));
+	}
+
+	// Right-clicks a button with real events and picks the entry that starts with the text
+	bool rightClick(QAction* action, const QString& entry)
+	{
+		bool isPicked = false;
+		QTimer::singleShot(150, nppMainWindow(), [&]()
+		{
+			auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+			if (!menu) return;
+			for (QAction* found : menu->actions())
+			{
+				if (!found->text().startsWith(entry)) continue;
+				isPicked = true;
+				menu->setActiveAction(found);
+				QTest::keyClick(menu, Qt::Key_Return);
+				return;
+			}
+			menu->close();
+		});
+		QWidget* widget = toolbar()->widgetForAction(action);
+		const QPoint pos = widget->rect().center();
+		QContextMenuEvent event(QContextMenuEvent::Mouse, pos, widget->mapToGlobal(pos));
+		QApplication::sendEvent(widget, &event);
+		QTest::qWait(50);
+		return isPicked;
+	}
+
+	void run()
+	{
+		nppMainWindow()->resize(1200, 860);
+		QTest::qWait(200);
+		NEED(toolbar() && tabs());
+		QAction* gem = named(QStringLiteral("Customize"));
+		NEED(gem && toolbar()->widgetForAction(gem) && toolbar()->widgetForAction(gem)->isVisible());
+		CHECK(toolbar()->widgetForAction(gem)->geometry().right() > toolbar()->width() - 20);
+		CHECK(separatorsAreTidy());
+		toolbar()->setIconSize(QSize(32, 32)); // as Notepad++ does for its large sets
+		CHECK(toolbar()->iconSize() == QSize(24, 24));
+
+		// The menu of a button
+		CHECK(rightClick(button(IDM_FILE_PRINT), QStringLiteral("Hide \"Print")));
+		CHECK(!button(IDM_FILE_PRINT)->isVisible() && saved("Toolbar/hidden").toStringList() == QStringList(QString::number(IDM_FILE_PRINT)));
+
+		// The window, by the shortcut
+		nppMainWindow()->activateWindow();
+		QTest::qWait(50);
+		QTest::keyClick(nppMainWindow(), Qt::Key_A, Qt::ControlModifier | Qt::AltModifier);
+		QTest::qWait(150);
+		NEED(window() && window()->isVisible());
+		picture(QStringLiteral("toolbar"));
+		CHECK(box(QStringLiteral("Print...")) && !box(QStringLiteral("Print..."))->isChecked());
+		CHECK(!push(QStringLiteral("Undo Changes"))->isEnabled());
+
+		// One button, and a group with its separators
+		box(QStringLiteral("Print..."))->click();
+		CHECK(button(IDM_FILE_PRINT)->isVisible() && !saved("Toolbar/hidden").isValid());
+		CHECK(push(QStringLiteral("Undo Changes"))->isEnabled());
+		NEED(box(QStringLiteral("Macro")));
+		box(QStringLiteral("Macro"))->click();
+		CHECK(!button(IDM_MACRO_STARTRECORDINGMACRO)->isVisible() && !button(IDM_MACRO_SAVECURRENTMACRO)->isVisible() && separatorsAreTidy());
+		CHECK(box(QStringLiteral("Macro"))->checkState() == Qt::Unchecked);
+		box(QStringLiteral("Cut"))->click();
+		CHECK(!button(IDM_EDIT_CUT)->isVisible() && box(QStringLiteral("Edit"))->checkState() == Qt::PartiallyChecked);
+		box(QStringLiteral("Edit"))->click();
+		CHECK(button(IDM_EDIT_CUT)->isVisible() && box(QStringLiteral("Edit"))->checkState() == Qt::Checked);
+		for (const QString& group : { QStringLiteral("File"), QStringLiteral("Edit"), QStringLiteral("Search"), QStringLiteral("View"), QStringLiteral("Panels") })
+			box(group)->click();
+		CHECK(!button(IDM_FILE_NEW)->isVisible() && !button(IDM_VIEW_WRAP)->isVisible());
+		const QList<QAction*> all = toolbar()->actions();
+		CHECK(std::none_of(all.begin(), all.end(), [](const QAction* a) { return a->isSeparator() && a->isVisible(); }));
+		for (const QString& group : { QStringLiteral("File"), QStringLiteral("Edit"), QStringLiteral("Search"), QStringLiteral("View"), QStringLiteral("Panels") })
+			box(group)->click();
+		CHECK(button(IDM_FILE_NEW)->isVisible() && separatorsAreTidy());
+
+		// Adding: typing and Enter, then down the list and Enter
+		auto* search = window()->findChild<QLineEdit*>();
+		for (QLineEdit* line : window()->findChildren<QLineEdit*>())
+			if (line->completer()) search = line;
+		search->setFocus();
+		QTest::keyClicks(search, QStringLiteral("trim trail"));
+		QTest::qWait(100);
+		picture(QStringLiteral("search"));
+		QTest::keyClick(search, Qt::Key_Return);
+		QTest::qWait(100);
+		CHECK(named(QStringLiteral("Trim Trailing Space")) && search->text().isEmpty());
+		const QStringList first = saved("Toolbar/added").toStringList();
+		CHECK(first.size() == 1 && first.value(0) == QString::number(IDM_EDIT_TRIMTRAILING));
+		QTest::keyClicks(search, QStringLiteral("always on"));
+		QTest::qWait(100);
+		QTest::keyClick(QApplication::activePopupWidget() ? QApplication::activePopupWidget() : search, Qt::Key_Down);
+		QTest::keyClick(QApplication::activePopupWidget() ? QApplication::activePopupWidget() : search, Qt::Key_Return);
+		QTest::qWait(100);
+		CHECK(saved("Toolbar/added").toStringList() == QStringList({ QString::number(IDM_EDIT_TRIMTRAILING), QString::number(IDM_VIEW_ALWAYSONTOP) }));
+		CHECK(search->text().isEmpty() && separatorsAreTidy());
+		picture(QStringLiteral("added"));
+
+		// An added button runs its command, and shows its mark
+		QAction* added = named(QStringLiteral("Trim Trailing Space"));
+		NEED(added);
+		HWND editor = nullptr;
+		::SendMessage(nppMainWindow(), WM_COMMAND, IDM_FILE_NEW, 0);
+		QTest::qWait(50);
+		for (QWidget* w : nppMainWindow()->findChildren<QWidget*>())
+			if (w->inherits("ScintillaEditBase") && w->isVisible() && w->width() > 300 && !editor) editor = w;
+		NEED(editor);
+		::SendMessage(editor, 2181, 0, reinterpret_cast<LPARAM>("word   ")); // SCI_SETTEXT
+		added->trigger();
+		CHECK(::SendMessage(editor, 2006, 0, 0) == 4); // SCI_GETLENGTH
+
+		// Sizes at once, and only the large icons
+		NEED(spin(QStringLiteral("Icon size")) && spin(QStringLiteral("Tab width")) && spin(QStringLiteral("Tab text size")));
+		for (const int size : { 16, 40, 32, 20 })
+		{
+			spin(QStringLiteral("Icon size"))->setValue(size);
+			CHECK(toolbar()->iconSize() == QSize(size, size) && spin(QStringLiteral("Icon size"))->isEnabled());
+		}
+		window()->findChild<QTabWidget*>()->setCurrentIndex(1);
+		picture(QStringLiteral("text"));
+		const qreal points = tabs()->font().pointSizeF();
+		spin(QStringLiteral("Tab width"))->setValue(240);
+		CHECK(tabs()->tabRect(0).width() == 240);
+		spin(QStringLiteral("Tab text size"))->setValue(150);
+		CHECK(tabs()->font().pointSizeF() > points);
+		spin(QStringLiteral("Tab text size"))->setValue(100);
+		CHECK(tabs()->font().pointSizeF() == points);
+		QSpinBox* menuFont = nullptr;
+		for (QSpinBox* found : window()->findChildren<QSpinBox*>())
+			if (!found->specialValueText().isEmpty()) menuFont = found;
+		NEED(menuFont);
+		const int menuPoints = QApplication::font("QMenu").pointSize();
+		menuFont->setValue(17);
+		CHECK(QApplication::font("QMenu").pointSize() == 17 && nppMainWindow()->findChild<QMenuBar*>()->font().pointSize() == 17);
+		menuFont->setValue(menuFont->minimum());
+		CHECK(QApplication::font("QMenu").pointSize() == menuPoints);
+		box(QStringLiteral("Right-clicking a tab also switches to it"))->click();
+		CHECK(saved("Tabs/rightClickSelects").toBool());
+
+		// Undo: as it was when the window was opened, with Print hidden
+		push(QStringLiteral("Undo Changes"))->click();
+		CHECK(!button(IDM_FILE_PRINT)->isVisible() && button(IDM_MACRO_STARTRECORDINGMACRO)->isVisible());
+		CHECK(!named(QStringLiteral("Trim Trailing Space")) && !saved("Toolbar/added").isValid());
+		CHECK(toolbar()->iconSize() == QSize(24, 24) && tabs()->tabRect(0).width() == 170 && !saved("Tabs/rightClickSelects").isValid());
+		CHECK(!push(QStringLiteral("Undo Changes"))->isEnabled());
+		push(QStringLiteral("Restore Defaults"))->click();
+		CHECK(button(IDM_FILE_PRINT)->isVisible());
+		push(QStringLiteral("Close"))->click();
+		QTest::qWait(50);
+		CHECK(!window());
+
+		// The gem opens it too, and can be hidden
+		gem = named(QStringLiteral("Customize"));
+		NEED(gem);
+		gem->trigger();
+		QTest::qWait(50);
+		CHECK(window());
+		window()->close();
+		CHECK(rightClick(gem, QStringLiteral("Hide This Button")) && !named(QStringLiteral("Customize")));
+		nppMainWindow()->activateWindow();
+		QTest::qWait(50);
+		QTest::keyClick(nppMainWindow(), Qt::Key_A, Qt::ControlModifier | Qt::AltModifier);
+		QTest::qWait(100);
+		CHECK(window());
+	}
+
+	void start()
+	{
+		QTimer::singleShot(1500, qApp, []()
+		{
+			run();
+			std::printf(failures ? "%d failed\n" : "all passed\n", failures);
+			std::fflush(stdout);
+			_exit(failures != 0);
+		});
+	}
+}
+Q_COREAPP_STARTUP_FUNCTION(start)

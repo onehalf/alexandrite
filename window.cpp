@@ -1,0 +1,565 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "window.h"
+#include "npp.h"
+#include "toolbar.h"
+
+#include <QAbstractItemView>
+#include <QApplication>
+#include <QCheckBox>
+#include <QCompleter>
+#include <QFormLayout>
+#include <QGridLayout>
+#include <QLabel>
+#include <QLineEdit>
+#include <QPointer>
+#include <QPushButton>
+#include <QScreen>
+#include <QScrollArea>
+#include <QScrollBar>
+#include <QSignalBlocker>
+#include <QSlider>
+#include <QSpinBox>
+#include <QStandardItemModel>
+#include <QTabWidget>
+#include <QTimer>
+#include <QVBoxLayout>
+
+namespace
+{
+	constexpr char iconsKey[] = "Sizes/toolbarIcons";
+	constexpr char tabFontKey[] = "Sizes/tabFontPercent";
+	constexpr char tabWidthKey[] = "Sizes/tabWidth";
+	constexpr char menuFontKey[] = "Sizes/menuFont";
+	constexpr char hiddenKey[] = "Toolbar/hidden";
+	constexpr char addedKey[] = "Toolbar/added";
+	constexpr char gemKey[] = "Toolbar/showGem";
+	constexpr char rightClickKey[] = "Tabs/rightClickSelects";
+	constexpr char themePreviewKey[] = "ThemeList/livePreview";
+	constexpr char keepSizeKey[] = "ThemeList/keepFontSize";
+	constexpr char fontPreviewKey[] = "FontList/livePreview";
+	constexpr char monospacedKey[] = "FontList/monospacedOnly";
+
+	// Everything that the window can change, and so what Undo Changes and Restore Defaults are about
+	constexpr const char* allKeys[] = { iconsKey, tabFontKey, tabWidthKey, menuFontKey, hiddenKey, addedKey, gemKey, rightClickKey,
+		themePreviewKey, keepSizeKey, fontPreviewKey, monospacedKey };
+
+	// As large as what is in it, if the screen allows
+	class ListArea final : public QScrollArea
+	{
+	public:
+		QSize sizeHint() const override { return widget() ? widget()->sizeHint() : QScrollArea::sizeHint(); }
+		QSize minimumSizeHint() const override { return { sizeHint().width() + verticalScrollBar()->sizeHint().width(), 160 }; }
+	};
+
+	constexpr int columns = 3;
+	constexpr int rowSpacing = 2;
+	constexpr int gap = 12;      // between the parts of a page
+	constexpr int indent = 22;   // what belongs to a heading
+
+	QFont bold(QFont font)
+	{
+		font.setWeight(QFont::DemiBold);
+		return font;
+	}
+
+	QString headingOf(ToolbarTools::Group group)
+	{
+		switch (group)
+		{
+			case ToolbarTools::File: return QStringLiteral("File");
+			case ToolbarTools::Search: return QStringLiteral("Search");
+			case ToolbarTools::Edit: return QStringLiteral("Edit");
+			case ToolbarTools::Macro: return QStringLiteral("Macro");
+			case ToolbarTools::View: return QStringLiteral("View");
+			case ToolbarTools::Panels: return QStringLiteral("Panels");
+			case ToolbarTools::Plugins: return QStringLiteral("Plugins");
+			case ToolbarTools::Added: break;
+		}
+		return QStringLiteral("Added");
+	}
+
+	// The same setting as a checkbox in the Style Configurator, which may be open too
+	void setTwin(const char* name, bool isOn)
+	{
+		const QWidgetList widgets = QApplication::topLevelWidgets();
+		for (const QWidget* widget : widgets)
+		{
+			if (auto* twin = widget->findChild<QCheckBox*>(QLatin1String(name)))
+				twin->setChecked(isOn);
+		}
+	}
+}
+
+void SettingsWindow::open(QWidget* parent)
+{
+	static QPointer<SettingsWindow> window;
+	if (!window)
+	{
+		window = new SettingsWindow(parent);
+		window->show();
+		window->fit(); // the sizes are right only once it is shown
+		window->place();
+	}
+	window->raise();
+	window->activateWindow();
+}
+
+SettingsWindow::SettingsWindow(QWidget* parent) : QDialog(parent), _before(values())
+{
+	setObjectName(QStringLiteral("alexandriteSettings"));
+	setWindowTitle(QStringLiteral("Alexandrite"));
+	setAttribute(Qt::WA_DeleteOnClose);
+	setFont(dialogFont(font()));
+
+	auto* pages = new QTabWidget;
+	pages->addTab(toolbarPage(), QStringLiteral("Toolbar"));
+	pages->addTab(textPage(), QStringLiteral("Tabs, Menus and Previews"));
+
+	_defaults = new QPushButton(QStringLiteral("Restore Defaults"));
+	_undo = new QPushButton(QStringLiteral("Undo Changes"));
+	_undo->setToolTip(QStringLiteral("Back to how everything was when this window was opened"));
+	auto* close = new QPushButton(QStringLiteral("Close"));
+	for (QPushButton* button : { _defaults, _undo, close })
+		button->setAutoDefault(false); // Enter belongs to the search field
+	connect(_defaults, &QPushButton::clicked, this, [this]() { put({}); });
+	connect(_undo, &QPushButton::clicked, this, [this]() { put(_before); });
+	connect(close, &QPushButton::clicked, this, &QDialog::close);
+
+	auto* footer = new QHBoxLayout;
+	footer->addWidget(_defaults);
+	footer->addWidget(_undo);
+	footer->addStretch();
+	footer->addWidget(close);
+
+	auto* layout = new QVBoxLayout(this);
+	layout->addWidget(pages);
+	layout->addLayout(footer);
+
+	if (ToolbarTools* tools = ToolbarTools::instance())
+		connect(tools, &ToolbarTools::changed, this, [this]() { load(); });
+	load();
+	_search->setFocus();
+}
+
+void SettingsWindow::fit()
+{
+	const QWidget* on = parentWidget() ? parentWidget() : this;
+	const QList<QWidget*> inside = findChildren<QWidget*>();
+	for (QWidget* widget : inside)
+		widget->updateGeometry(); // layouts remember sizes from before the list was filled in
+	const QSize room = on->screen()->availableGeometry().size() - QSize(40, 80);
+	resize(sizeHint().boundedTo(room).expandedTo(size()));
+}
+
+// Below the toolbar and the tabs, so that the changes can be seen
+void SettingsWindow::place()
+{
+	const QWidget* parent = parentWidget();
+	if (!parent)
+		return;
+	const QRect screen = parent->screen()->availableGeometry();
+	const QRect owner = parent->frameGeometry();
+	const int top = owner.bottom() - height() - 48;
+	const int belowTabs = parent->mapToGlobal(QPoint(0, 150)).y();
+	QPoint corner(owner.center().x() - width() / 2, qMax(top, belowTabs));
+	corner.setX(qBound(screen.left(), corner.x(), qMax(screen.left(), screen.right() - width())));
+	corner.setY(qBound(screen.top(), corner.y(), qMax(screen.top(), screen.bottom() - frameGeometry().height())));
+	move(corner);
+}
+
+QWidget* SettingsWindow::sizeRow(const char* key, int min, int max, const QString& suffix, const QString& name, QLabel* note)
+{
+	auto* row = new QWidget;
+	auto* layout = new QHBoxLayout(row);
+	layout->setContentsMargins(0, 0, 0, 0);
+	auto* slider = new QSlider(Qt::Horizontal);
+	slider->setRange(min, max);
+	slider->setFixedWidth(220);
+	slider->setAccessibleName(name);
+	auto* box = new QSpinBox;
+	box->setRange(min, max);
+	box->setSuffix(suffix);
+	box->setAccessibleName(name);
+	box->setKeyboardTracking(false); // not while a number is half typed
+	layout->addWidget(slider);
+	layout->addWidget(box);
+	if (note)
+		layout->addWidget(note);
+	layout->addStretch();
+	connect(slider, &QSlider::valueChanged, box, &QSpinBox::setValue);
+	connect(box, &QSpinBox::valueChanged, this, [this, key, slider](int value)
+	{
+		const QSignalBlocker silent(slider);
+		slider->setValue(value);
+		sizeChanged(key, value);
+	});
+	_sizes.insert(key, { slider, box });
+	return row;
+}
+
+QCheckBox* SettingsWindow::option(const QString& text, const char* key, bool fallback, const char* twin)
+{
+	auto* box = new QCheckBox(text);
+	connect(box, &QCheckBox::toggled, this, [this, key, twin](bool isOn)
+	{
+		if (_isLoading)
+			return;
+		setOption(key, isOn);
+		if (twin)
+			setTwin(twin, isOn);
+		if (key == gemKey && ToolbarTools::instance())
+			ToolbarTools::instance()->refresh();
+		updateFooter();
+	});
+	_checks.insert(key, { box, fallback, twin });
+	return box;
+}
+
+QWidget* SettingsWindow::toolbarPage()
+{
+	auto* page = new QWidget;
+	auto* layout = new QVBoxLayout(page);
+	layout->setSpacing(gap);
+
+	auto* sizeLine = new QHBoxLayout;
+	sizeLine->addWidget(new QLabel(QStringLiteral("Icon size")));
+	sizeLine->addSpacing(gap);
+	sizeLine->addWidget(sizeRow(iconsKey, Sizes::minIcons, Sizes::maxIcons, QStringLiteral(" px"), QStringLiteral("Icon size")), 1);
+	layout->addLayout(sizeLine);
+	_smallIcons = new QLabel(QStringLiteral("Notepad++ is set to small icons. For other sizes, choose a large set in Settings > Preferences > Toolbar."));
+	_smallIcons->setWordWrap(true);
+	layout->addWidget(_smallIcons);
+
+	// With many plugins the list can be longer than the screen
+	_buttonArea = new QWidget;
+	_buttonGrid = new QGridLayout(_buttonArea);
+	_buttonGrid->setContentsMargins(0, 0, 0, 0);
+	_buttonGrid->setHorizontalSpacing(24);
+	auto* scroll = new ListArea;
+	scroll->setFrameShape(QFrame::NoFrame);
+	scroll->setWidgetResizable(true);
+	scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+	scroll->setWidget(_buttonArea);
+	scroll->viewport()->setAutoFillBackground(false);
+	_buttonArea->setAutoFillBackground(false);
+	layout->addWidget(scroll, 1);
+
+	auto* addLine = new QHBoxLayout;
+	_search = new QLineEdit;
+	_search->setPlaceholderText(QStringLiteral("Type part of a menu command, macro or Run entry"));
+	_search->setClearButtonEnabled(true);
+	auto* addLabel = new QLabel(QStringLiteral("&Add a button"));
+	addLabel->setBuddy(_search);
+	addLine->addWidget(addLabel);
+	addLine->addSpacing(gap);
+	addLine->addWidget(_search, 1);
+	layout->addLayout(addLine);
+
+	auto* completer = new QCompleter(new QStandardItemModel(_search), _search);
+	completer->setFilterMode(Qt::MatchContains);
+	completer->setCaseSensitivity(Qt::CaseInsensitive);
+	completer->setMaxVisibleItems(12);
+	completer->popup()->setFont(font());
+	_search->setCompleter(completer);
+	connect(completer, qOverload<const QModelIndex&>(&QCompleter::activated), this, &SettingsWindow::addFound);
+	connect(_search, &QLineEdit::returnPressed, this, [this, completer]()
+	{
+		// Enter without going down the list takes the first one
+		if (_search->text().isEmpty() || completer->popup()->currentIndex().isValid() || completer->completionCount() == 0)
+			return;
+		completer->popup()->hide();
+		addFound(completer->completionModel()->index(0, 0));
+	});
+
+	layout->addWidget(option(QStringLiteral("Show the gem at the end of the toolbar (Ctrl+Alt+A also opens this window)"), gemKey, true));
+	return page;
+}
+
+QWidget* SettingsWindow::textPage()
+{
+	auto* page = new QWidget;
+	auto* form = new QFormLayout(page);
+	form->setHorizontalSpacing(gap);
+	form->setLabelAlignment(Qt::AlignLeft);
+	const auto heading = [&](const QString& text)
+	{
+		auto* label = new QLabel(text);
+		label->setFont(bold(font()));
+		label->setContentsMargins(0, form->rowCount() > 0 ? gap : 0, 0, 0);
+		form->addRow(label);
+	};
+
+	heading(QStringLiteral("Document tabs"));
+	form->addRow(QStringLiteral("Width"), sizeRow(tabWidthKey, Sizes::minTabWidth, Sizes::maxTabWidth, QStringLiteral(" px"), QStringLiteral("Tab width")));
+	_tabPoints = new QLabel;
+	_tabPoints->setToolTip(QStringLiteral("In percent of Settings > Preferences > General > Dialog Font"));
+	form->addRow(QStringLiteral("Text size"), sizeRow(tabFontKey, Sizes::minTabFont, Sizes::maxTabFont, QStringLiteral(" %"), QStringLiteral("Tab text size"), _tabPoints));
+	form->addRow(option(QStringLiteral("Right-clicking a tab also switches to it"), rightClickKey, false));
+
+	heading(QStringLiteral("Menus"));
+	auto* menuFont = new QSpinBox;
+	menuFont->setRange(Sizes::minMenuFont - 1, Sizes::maxMenuFont);
+	menuFont->setSpecialValueText(QStringLiteral("Default"));
+	menuFont->setSuffix(QStringLiteral(" pt"));
+	menuFont->setKeyboardTracking(false);
+	connect(menuFont, &QSpinBox::valueChanged, this, [this](int value) { sizeChanged(menuFontKey, value < Sizes::minMenuFont ? 0 : value); });
+	_sizes.insert(menuFontKey, { nullptr, menuFont });
+	form->addRow(QStringLiteral("Text size"), menuFont);
+	menuFont->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+
+	heading(QStringLiteral("Style Configurator"));
+	form->addRow(option(QStringLiteral("Preview fonts while pointing at the font list"), fontPreviewKey, true, "fontPreviewCheck"));
+	form->addRow(option(QStringLiteral("List monospaced fonts only"), monospacedKey, true, "monospacedCheck"));
+	if (hasThemeTools())
+	{
+		form->addRow(option(QStringLiteral("Preview themes while pointing at the theme list"), themePreviewKey, true, "themePreviewCheck"));
+		form->addRow(option(QStringLiteral("Keep my font size when the theme changes"), keepSizeKey, true, "keepFontSizeCheck"));
+	}
+	return page;
+}
+
+void SettingsWindow::load()
+{
+	_isLoading = true;
+	const Sizes now = Sizes::read();
+	const auto show = [this](const char* key, int value)
+	{
+		const SizeControl& control = _sizes[key];
+		const QSignalBlocker silentBox(control.box);
+		control.box->setValue(value);
+		if (control.slider)
+		{
+			const QSignalBlocker silentSlider(control.slider);
+			control.slider->setValue(value);
+		}
+	};
+	show(iconsKey, now.toolbarIcons);
+	show(tabWidthKey, now.tabWidth);
+	show(tabFontKey, now.tabFontPercent);
+	show(menuFontKey, now.menuFont);
+	for (auto check = _checks.cbegin(); check != _checks.cend(); ++check)
+		check->box->setChecked(::option(check.key().constData(), check->fallback).toBool());
+
+	const bool isLarge = hasLargeIcons();
+	_smallIcons->setVisible(!isLarge);
+	_sizes[iconsKey].slider->setEnabled(isLarge);
+	_sizes[iconsKey].box->setEnabled(isLarge);
+	loadButtons();
+	loadCommands();
+	_isLoading = false;
+	updateFooter();
+}
+
+void SettingsWindow::loadButtons()
+{
+	const ToolbarTools* tools = ToolbarTools::instance();
+	const QList<ToolbarTools::Button> buttons = tools ? tools->buttons() : QList<ToolbarTools::Button>();
+
+	// The same buttons as before: only the marks change, and the keyboard focus stays where it is
+	const bool isSame = buttons.size() == _buttonBoxes.size()
+		&& std::all_of(buttons.begin(), buttons.end(), [this](const ToolbarTools::Button& b) { return _buttonBoxes.contains(b.key); });
+	if (!isSame)
+	{
+		while (QLayoutItem* item = _buttonGrid->takeAt(0))
+		{
+			if (item->widget())
+			{
+				item->widget()->hide();
+				item->widget()->deleteLater(); // this can be running because of a click on it
+			}
+			delete item;
+		}
+		_buttonBoxes.clear();
+
+		const auto addGroup = [&](const QList<ToolbarTools::Group>& groups, QVBoxLayout* column)
+		{
+			for (const ToolbarTools::Group group : groups)
+			{
+				QList<QCheckBox*> boxes;
+				QStringList keys;
+				auto* section = new QVBoxLayout;
+				section->setContentsMargins(indent, 0, 0, 0);
+				section->setSpacing(rowSpacing);
+				for (const ToolbarTools::Button& button : buttons)
+				{
+					if (button.group != group)
+						continue;
+					QString text = button.name;
+					text.replace(QLatin1Char('&'), QStringLiteral("&&"));
+					auto* box = new QCheckBox(text);
+					box->setIcon(button.icon);
+					box->setIconSize(QSize(16, 16));
+					box->setProperty("key", button.key);
+					if (group == ToolbarTools::Added)
+						box->setToolTip(QStringLiteral("Untick to remove"));
+					connect(box, &QCheckBox::toggled, this, [this, key = button.key](bool isOn)
+					{
+						if (!_isLoading && ToolbarTools::instance())
+							ToolbarTools::instance()->setShown({ key }, isOn);
+					});
+					_buttonBoxes.insert(button.key, box);
+					boxes.append(box);
+					keys.append(button.key);
+					section->addWidget(box);
+				}
+				if (boxes.isEmpty())
+				{
+					delete section;
+					continue;
+				}
+
+				// The heading ticks and unticks all of its group
+				auto* all = new QCheckBox(headingOf(group));
+				all->setFont(bold(font()));
+				all->setObjectName(QStringLiteral("group"));
+				all->setProperty("keys", keys);
+				connect(all, &QCheckBox::clicked, this, [this, all, keys]()
+				{
+					const bool isOn = all->checkState() != Qt::Unchecked;
+					if (ToolbarTools::instance())
+						ToolbarTools::instance()->setShown(keys, isOn);
+				});
+				if (column->count() > 0)
+					column->addSpacing(gap);
+				column->addWidget(all);
+				column->addLayout(section);
+			}
+		};
+
+		auto* content = new QWidget;
+		auto* line = new QHBoxLayout(content);
+		line->setContentsMargins(0, 0, 0, 0);
+		line->setSpacing(24);
+		using Tools = ToolbarTools;
+		const QList<Tools::Group> layoutOf[columns] = { { Tools::File, Tools::Search, Tools::Added }, { Tools::Edit, Tools::Macro }, { Tools::View, Tools::Panels } };
+		for (const QList<Tools::Group>& groups : layoutOf)
+		{
+			auto* column = new QVBoxLayout;
+			column->setSpacing(rowSpacing);
+			addGroup(groups, column);
+			column->addStretch();
+			line->addLayout(column, 1);
+		}
+		_buttonGrid->addWidget(content, 0, 0);
+
+		// As long as the user makes it
+		auto* more = new QWidget;
+		auto* moreLayout = new QVBoxLayout(more);
+		moreLayout->setContentsMargins(0, gap, 0, 0);
+		moreLayout->setSpacing(rowSpacing);
+		addGroup({ Tools::Plugins }, moreLayout);
+		if (moreLayout->count() > 0)
+			_buttonGrid->addWidget(more, 1, 0);
+		else
+			delete more;
+		_buttonGrid->setRowStretch(2, 1);
+		if (isVisible())
+			QTimer::singleShot(0, this, &SettingsWindow::fit);
+	}
+
+	const bool wasLoading = _isLoading;
+	_isLoading = true;
+	for (const ToolbarTools::Button& button : buttons)
+		_buttonBoxes[button.key]->setChecked(button.isShown);
+	const QList<QCheckBox*> headings = _buttonArea->findChildren<QCheckBox*>(QStringLiteral("group"));
+	for (QCheckBox* heading : headings)
+	{
+		const QStringList keys = heading->property("keys").toStringList();
+		const auto shown = std::count_if(keys.begin(), keys.end(), [this](const QString& key) { return _buttonBoxes.contains(key) && _buttonBoxes[key]->isChecked(); });
+		heading->setCheckState(shown == 0 ? Qt::Unchecked : shown == keys.size() ? Qt::Checked : Qt::PartiallyChecked);
+		if (shown == 0 || shown == keys.size())
+			heading->setTristate(false); // a click must not stop at "some"
+	}
+	_isLoading = wasLoading;
+}
+
+void SettingsWindow::loadCommands()
+{
+	auto* model = static_cast<QStandardItemModel*>(_search->completer()->model());
+	model->clear();
+	const ToolbarTools* tools = ToolbarTools::instance();
+	const QList<ToolbarTools::Command> commands = tools ? tools->commands() : QList<ToolbarTools::Command>();
+	for (const ToolbarTools::Command& command : commands)
+	{
+		if (_buttonBoxes.contains(command.key))
+			continue;
+		auto* item = new QStandardItem(command.menu.isEmpty() ? command.name : QStringLiteral("%1   (%2)").arg(command.name, command.menu));
+		item->setData(command.key, Qt::UserRole);
+		model->appendRow(item);
+	}
+}
+
+void SettingsWindow::addFound(const QModelIndex& index)
+{
+	const QString key = index.data(Qt::UserRole).toString();
+	if (key.isEmpty())
+		return;
+	// Later, because Qt still writes the chosen line into the field after this
+	QTimer::singleShot(0, this, [this, key]()
+	{
+		_search->clear();
+		if (ToolbarTools::instance())
+			ToolbarTools::instance()->addCommand(key);
+	});
+}
+
+void SettingsWindow::sizeChanged(const char* key, int value)
+{
+	if (_isLoading)
+		return;
+	setOption(key, value);
+	applySizes();
+	updateFooter();
+}
+
+void SettingsWindow::updateFooter()
+{
+	const QFont font = tabFont(QApplication::font(), Sizes::read().tabFontPercent);
+	_tabPoints->setText(QStringLiteral("%1 pt").arg(font.pointSizeF()));
+	const Values now = values();
+	_undo->setEnabled(now != _before);
+	_defaults->setEnabled(!now.isEmpty());
+}
+
+SettingsWindow::Values SettingsWindow::values()
+{
+	Values found;
+	for (const char* key : allKeys)
+	{
+		const QVariant value = ::option(key);
+		if (!value.isValid())
+			continue;
+		// The file has only text; what was just set still has its type
+		found.insert(key, key == hiddenKey || key == addedKey ? QVariant(value.toStringList()) : QVariant(value.toString()));
+	}
+	return found;
+}
+
+void SettingsWindow::put(const Values& values)
+{
+	const auto write = [&values]()
+	{
+		for (const char* key : allKeys)
+			setOption(key, values.value(key));
+	};
+	write();
+	for (auto check = _checks.cbegin(); check != _checks.cend(); ++check)
+	{
+		if (check->twin)
+			setTwin(check->twin, ::option(check.key().constData(), check->fallback).toBool());
+	}
+	write(); // the Style Configurator has saved its own
+	applySizes();
+	if (ToolbarTools::instance())
+		ToolbarTools::instance()->refresh(); // and this window follows
+	else
+		load();
+}
+
+// The Style Configurator or Preferences may have changed something meanwhile
+bool SettingsWindow::event(QEvent* event)
+{
+	if (event->type() == QEvent::WindowActivate && _search)
+		load();
+	return QDialog::event(event);
+}

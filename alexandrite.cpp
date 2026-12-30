@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Qt style plugin: Fusion, but Notepad++'s document tabs look like CudaText's (theme "ebony").
-// Loaded by QT_STYLE_OVERRIDE=alexandrite and QT_PLUGIN_PATH; needs no change in Notepad++.
+// The settings window is in window.cpp and the toolbar buttons are in toolbar.cpp. Loaded by QT_STYLE_OVERRIDE=alexandrite and QT_PLUGIN_PATH; needs no change in Notepad++.
 // Shapes follow CudaText's attabs.pas. The colours come from the background of the editor, in the steps that
 // ebony.cuda-theme-ui has from its own (#202020), so that theme gives exactly CudaText's tabs.
+
+#include "npp.h"
+#include "toolbar.h"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -46,12 +49,10 @@
 #include <cstring>
 #include <typeinfo>
 
-#include <dlfcn.h>
-
 namespace
 {
 	// Logical pixels
-	constexpr int tabWidth = 170;   // CudaText's default; 212 device pixels at 120 dpi
+	constexpr int defaultTabWidth = 170; // CudaText's; 212 device pixels at 120 dpi
 	constexpr int tabHeight = 26;
 	constexpr int padding = 6;
 	constexpr int closeSize = 14;
@@ -73,13 +74,6 @@ namespace
 		return bar;
 	}
 
-	// Notepad++ exports its functions for its plugins. If an update renames one, only what it gives is lost.
-	template <typename Function>
-	Function* exported(const char* name)
-	{
-		return reinterpret_cast<Function*>(dlsym(RTLD_DEFAULT, name));
-	}
-
 	// From Notepad_plus_msgs.h
 	constexpr unsigned int NPPMSG = 0x0400 + 1000;
 	constexpr unsigned int NPPM_ACTIVATEDOC = NPPMSG + 28;
@@ -87,14 +81,6 @@ namespace
 	constexpr unsigned int NPPM_GETEDITORDEFAULTBACKGROUNDCOLOR = NPPMSG + 91;
 	constexpr unsigned int NPPM_ISDARKMODEENABLED = NPPMSG + 107;
 	constexpr unsigned int NPPM_GETTABCOLORID = NPPMSG + 114;
-
-	long askNpp(unsigned int message, unsigned long wParam, long lParam, long fallback)
-	{
-		static const auto send = exported<long(QWidget*, unsigned int, unsigned long, long)>("_Z11SendMessageP7QWidgetjml");
-		static const auto mainWindow = exported<QWidget*()>("_Z13nppMainWindowv");
-		QWidget* window = (send && mainWindow) ? mainWindow() : nullptr;
-		return window ? send(window, message, wParam, lParam) : fallback;
-	}
 
 	QColor fromColorref(unsigned int c) { return QColor(c & 0xFF, (c >> 8) & 0xFF, (c >> 16) & 0xFF); }
 
@@ -193,27 +179,6 @@ namespace
 				return bar;
 		}
 		return nullptr;
-	}
-
-	// A file in the settings folder of Notepad++: -settingsDir, or else the default one.
-	// "Settings on cloud" and doLocalConf.xml are not looked at.
-	QString settingsFile(const QString& name)
-	{
-		const QString flag = QStringLiteral("-settingsDir=");
-		for (const QString& arg : QCoreApplication::arguments())
-		{
-			if (arg.startsWith(flag))
-				return QDir(arg.mid(flag.size())).filePath(name);
-		}
-		return QDir(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation)).filePath(QStringLiteral("notepad++/") + name);
-	}
-
-	// A size in alexandrite.ini, or in an environment variable, which goes first. Read when Notepad++ starts.
-	int sizeSetting(const char* variable, const char* key, int fallback)
-	{
-		if (qEnvironmentVariableIsSet(variable))
-			return qEnvironmentVariableIntValue(variable);
-		return QSettings(settingsFile(QStringLiteral("alexandrite.ini")), QSettings::IniFormat).value(QLatin1String(key), fallback).toInt();
 	}
 
 	// Opens the menu of an inactive tab without showing its document. Notepad++ fills that menu in for the current document
@@ -451,7 +416,9 @@ namespace
 		{
 			_preview = new QCheckBox(QStringLiteral("Live preview"), combo->parentWidget());
 			_preview->setToolTip(QStringLiteral("Show each font in the editor while moving through the open list. Moving the mouse out of the list, or Esc, puts the old one back."));
+			_preview->setObjectName(QStringLiteral("fontPreviewCheck"));
 			_monospaced = new QCheckBox(QStringLiteral("Monospaced only"), combo->parentWidget());
+			_monospaced->setObjectName(QStringLiteral("monospacedCheck"));
 			auto* row = new QHBoxLayout;
 			row->addWidget(_preview);
 			row->addWidget(_monospaced);
@@ -548,13 +515,20 @@ namespace
 
 	// Live preview, "Keep font size" and the dark/light filter of the theme list. They are in a library of their own
 	// (themes.cpp), because that fits only one build of Notepad++, and the rest here has to work without it.
-	void addThemeTools(QComboBox* combo)
+	QString themeLibrary()
 	{
 		Dl_info self;
-		if (!dladdr(reinterpret_cast<void*>(&addThemeTools), &self))
-			return;
+		if (!dladdr(reinterpret_cast<void*>(&themeLibrary), &self))
+			return {};
 		const QString folder = QFileInfo(QString::fromLocal8Bit(self.dli_fname)).absolutePath();
-		const QString path = QDir::cleanPath(folder + QStringLiteral("/../alexandrite-themes.so"));
+		return QDir::cleanPath(folder + QStringLiteral("/../alexandrite-themes.so"));
+	}
+
+	void addThemeTools(QComboBox* combo)
+	{
+		const QString path = themeLibrary();
+		if (path.isEmpty())
+			return;
 		void* library = dlopen(path.toLocal8Bit().constData(), RTLD_NOW | RTLD_LOCAL);
 		if (!library)
 			qWarning("alexandrite: %s", dlerror());
@@ -567,29 +541,69 @@ namespace
 			row->insertWidget(row->indexOf(combo) + 1, new QLabel(QStringLiteral("Theme preview is off: Alexandrite was built for another Notepad++"), combo->parentWidget()));
 	}
 
-	// Preferences > General > Dialog Font, which Notepad++ itself also reads only when it starts.
-	// Size 0 or no name means the default font. Sizes/tabFontPercent scales that size, rounded to half a point.
-	QFont tabFont(QFont font)
+	// In use now. Changed by the settings window.
+	Sizes& sizes()
 	{
-		const QSettings settings(settingsFile(QStringLiteral("config.ini")), QSettings::IniFormat);
-		const QString name = settings.value(QStringLiteral("GUIConfigs/DialogFont/fontName")).toString();
-		const int size = settings.value(QStringLiteral("GUIConfigs/DialogFont/size")).toInt();
-		if (!name.isEmpty() && QFontDatabase::hasFamily(name))
-			font.setFamily(name);
-		if (size > 0)
-			font.setPointSize(qBound(8, size, 24)); // the same limits as Notepad++
-		const int percent = sizeSetting("NPP_TAB_FONT_PERCENT", "Sizes/tabFontPercent", 100);
-		if (percent > 0 && percent != 100 && font.pointSizeF() > 0)
-			font.setPointSizeF(qBound(6.0, std::round(font.pointSizeF() * percent / 50) / 2, 24.0));
-		return font;
+		static Sizes current = Sizes::read();
+		return current;
 	}
 
-	// Notepad++ has only 16 and 32. Sizes/toolbarIcons is used in place of 32.
+	// Notepad++ has only 16 and 32. The size in the settings is used in place of 32.
+	constexpr char largeIconsProperty[] = "alexandriteLargeIcons";
+
+	bool isOwnIconSize = false;
+
+	void applyIconSize(QToolBar* toolbar)
+	{
+		if (!toolbar->property(largeIconsProperty).toBool())
+			return;
+		isOwnIconSize = true;
+		toolbar->setIconSize(QSize(sizes().toolbarIcons, sizes().toolbarIcons));
+		isOwnIconSize = false;
+	}
+
+	// Notepad++ has set a size
 	void adjustIconSize(QToolBar* toolbar)
 	{
-		static const int wanted = sizeSetting("NPP_TOOLBAR_ICON_SIZE", "Sizes/toolbarIcons", 24);
-		if (wanted >= 12 && wanted <= 64 && toolbar->iconSize() == QSize(32, 32) && wanted != 32)
-			toolbar->setIconSize(QSize(wanted, wanted));
+		if (isOwnIconSize)
+			return;
+		toolbar->setProperty(largeIconsProperty, toolbar->iconSize().width() > 16);
+		applyIconSize(toolbar);
+	}
+
+	QToolBar* mainToolBar()
+	{
+		const QWidget* window = nppWindow();
+		return window ? window->findChild<QToolBar*>(QStringLiteral("mainToolBar")) : nullptr;
+	}
+
+	// Menus and the menu bar have no font setting in Notepad++
+	void applyMenuFont()
+	{
+		static QHash<QByteArray, QFont> originals;
+		static int applied = 0;
+		const int size = sizes().menuFont;
+		if (size == applied)
+			return;
+		applied = size;
+		for (const char* name : { "QMenuBar", "QMenu" })
+		{
+			if (!originals.contains(name))
+				originals.insert(name, QApplication::font(name));
+			QFont font = originals.value(name);
+			if (size > 0)
+				font.setPointSize(size);
+			QApplication::setFont(font, name);
+		}
+	}
+
+	constexpr char originalFontProperty[] = "alexandriteOriginalFont";
+
+	void applyTabFont(QTabBar* bar)
+	{
+		if (!bar->property(originalFontProperty).isValid())
+			bar->setProperty(originalFontProperty, bar->font());
+		bar->setFont(tabFont(bar->property(originalFontProperty).value<QFont>(), sizes().tabFontPercent));
 	}
 
 	// Paints in device pixels, so that lines are one sharp pixel also at a scale of 1.25
@@ -658,19 +672,10 @@ namespace
 		AlexandriteStyle() : QProxyStyle(QStringLiteral("fusion")) {}
 
 		using QProxyStyle::polish;
-		// Menus and the menu bar have no font setting in Notepad++. Sizes/menuFont is in points; 0 leaves them alone.
 		void polish(QApplication* app) override
 		{
 			QProxyStyle::polish(app);
-			const int size = sizeSetting("NPP_MENU_FONT_SIZE", "Sizes/menuFont", 0);
-			if (size < 6 || size > 24)
-				return;
-			for (const char* name : { "QMenuBar", "QMenu" })
-			{
-				QFont font = QApplication::font(name);
-				font.setPointSize(size);
-				QApplication::setFont(font, name);
-			}
+			applyMenuFont();
 		}
 
 		void polish(QWidget* widget) override
@@ -681,7 +686,9 @@ namespace
 			{
 				// Also when another icon set is chosen in Preferences
 				connect(toolbar, &QToolBar::iconSizeChanged, this, [toolbar] { adjustIconSize(toolbar); });
-				adjustIconSize(toolbar);
+				if (!toolbar->property(largeIconsProperty).isValid()) // a style is also put on again
+					adjustIconSize(toolbar);
+				ToolbarTools::addTo(toolbar);
 			}
 			auto* combo = qobject_cast<QComboBox*>(widget);
 			if (combo && combo->objectName() == QLatin1String("fontCombo") && combo->window()->objectName() == QLatin1String("StylerDlg"))
@@ -696,7 +703,7 @@ namespace
 				widget->setAttribute(Qt::WA_Hover); // Fusion does not ask for it, and Qt then never tells which tab is under the mouse
 				widget->installEventFilter(this);
 				if (docBar(widget))
-					widget->setFont(tabFont(widget->font()));
+					applyTabFont(static_cast<QTabBar*>(widget));
 			}
 		}
 
@@ -770,7 +777,7 @@ namespace
 		QSize sizeFromContents(ContentsType type, const QStyleOption* option, const QSize& size, const QWidget* widget) const override
 		{
 			if (type == CT_TabBarTab && docBar(widget))
-				return QSize(tabWidth, qMax(tabHeight, option->fontMetrics.height() + 4));
+				return QSize(sizes().tabWidth, qMax(tabHeight, option->fontMetrics.height() + 4));
 			return QProxyStyle::sizeFromContents(type, option, size, widget);
 		}
 
@@ -841,6 +848,17 @@ namespace
 				}
 			}
 			QProxyStyle::drawPrimitive(element, option, painter, widget);
+			// Fusion's empty box is nearly as dark as a dark window
+			if (element == PE_IndicatorCheckBox && widget && widget->window()->objectName() == QLatin1String("alexandriteSettings"))
+			{
+				QColor line = option->palette.color(QPalette::WindowText);
+				line.setAlphaF(option->state & State_Enabled ? 0.45f : 0.2f);
+				DevicePixels device(painter);
+				painter->setRenderHint(QPainter::Antialiasing, false);
+				painter->setBrush(Qt::NoBrush);
+				painter->setPen(line);
+				painter->drawRect(device.map(option->rect).adjusted(0, 0, -1, -1));
+			}
 		}
 
 		void drawComplexControl(ComplexControl control, const QStyleOptionComplex* option, QPainter* painter, const QWidget* widget) const override
@@ -999,5 +1017,69 @@ namespace
 		}
 	};
 }
+
+Sizes Sizes::read()
+{
+	const auto size = [](const char* key, const char* variable, int fallback, int min, int max)
+	{
+		const QVariant value = option(key);
+		bool isNumber = false;
+		const int number = value.isValid() ? value.toInt(&isNumber) : qEnvironmentVariableIntValue(variable, &isNumber);
+		return isNumber && number >= min && number <= max ? number : fallback;
+	};
+	return {
+		size("Sizes/toolbarIcons", "NPP_TOOLBAR_ICON_SIZE", 24, minIcons, maxIcons),
+		size("Sizes/tabFontPercent", "NPP_TAB_FONT_PERCENT", 100, minTabFont, maxTabFont),
+		size("Sizes/tabWidth", "NPP_TAB_WIDTH", defaultTabWidth, minTabWidth, maxTabWidth),
+		size("Sizes/menuFont", "NPP_MENU_FONT_SIZE", 0, minMenuFont, maxMenuFont),
+	};
+}
+
+// Notepad++ itself also reads it only when it starts. Size 0 or no name means the default font.
+QFont dialogFont(QFont font)
+{
+	const QSettings settings(settingsFile(QStringLiteral("config.ini")), QSettings::IniFormat);
+	const QString name = settings.value(QStringLiteral("GUIConfigs/DialogFont/fontName")).toString();
+	const int size = settings.value(QStringLiteral("GUIConfigs/DialogFont/size")).toInt();
+	if (!name.isEmpty() && QFontDatabase::hasFamily(name))
+		font.setFamily(name);
+	if (size > 0)
+		font.setPointSize(qBound(8, size, 24)); // the same limits as Notepad++
+	return font;
+}
+
+// Rounded to half a point
+QFont tabFont(QFont font, int percent)
+{
+	font = dialogFont(font);
+	if (percent != 100 && font.pointSizeF() > 0)
+		font.setPointSizeF(qBound(6.0, std::round(font.pointSizeF() * percent / 50) / 2, 24.0));
+	return font;
+}
+
+bool hasLargeIcons()
+{
+	const QToolBar* toolbar = mainToolBar();
+	return toolbar && toolbar->property(largeIconsProperty).toBool();
+}
+
+void applySizes()
+{
+	sizes() = Sizes::read();
+	applyMenuFont();
+	if (QToolBar* toolbar = mainToolBar())
+		applyIconSize(toolbar);
+	const QList<QTabBar*> bars = nppWindow() ? nppWindow()->findChildren<QTabBar*>() : QList<QTabBar*>();
+	for (QTabBar* bar : bars)
+	{
+		if (!docBar(bar))
+			continue;
+		applyTabFont(bar);
+		QEvent change(QEvent::StyleChange); // makes the bar measure its tabs again
+		QCoreApplication::sendEvent(bar, &change);
+	}
+}
+
+bool hasThemeTools() { return QFileInfo::exists(themeLibrary()); }
 
 #include "alexandrite.moc"

@@ -54,6 +54,7 @@ The menu works on the tab you clicked, and the file you are reading stays where 
 ## Smaller things
 
 - Toolbar icons at 24 pixels, between Notepad++'s own 16 and 32. Any size from 12 to 64 works.
+- Toolbar buttons can be hidden, and any menu command can get one. See [Settings](#settings).
 - Separate text sizes for tabs and menus.
 - Sharp one-pixel lines at fractional scales such as 125%.
 
@@ -95,22 +96,17 @@ This has everything except the tools beside the theme list. Those fit only the e
 
 ## Settings
 
-The checkboxes save themselves. The rest is in `alexandrite.ini`, in the settings folder of Notepad++. Create the file if
-it is not there, and restart Notepad++ after changing a size.
+![The settings window: every toolbar button with a checkbox, in groups, and a search field that adds more](docs/settings.png)
 
-```ini
-[Sizes]
-; Toolbar icons in pixels, 12 to 64. Applies when Notepad++ is set to large icons.
-toolbarIcons=24
-; Tab text, in percent of Preferences > General > Dialog Font
-tabFontPercent=100
-; Menu text in points, 6 to 24. 0 leaves it alone.
-menuFont=0
+Click the small gem at the right end of the toolbar, press **Ctrl+Alt+A**, or open **Settings > Alexandrite**. Every
+change shows at once. **Undo Changes** goes back to how things were when you opened the window.
 
-[Tabs]
-; true: right-clicking a tab also switches to it
-rightClickSelects=false
-```
+- **Toolbar buttons:** untick the ones you never use, or right-click one on the toolbar and hide it there.
+- **New buttons:** type part of any menu command, macro or Run entry, and press Enter. Its initials become the icon.
+- **Sizes:** toolbar icons, tab width, tab text and menu text. The icon size applies when Notepad++ is set to large icons.
+- **The gem** can be hidden too. The shortcut and the menu entry stay.
+
+It is all kept in `alexandrite.ini`, in the settings folder of Notepad++.
 
 To match the pictures, open **Settings > Preferences**:
 
@@ -140,6 +136,8 @@ Qt loads a style from a plugin when `QT_STYLE_OVERRIDE` names it. The launcher s
 | File | What it does |
 |---|---|
 | [`alexandrite.cpp`](alexandrite.cpp) | The style, based on Qt's Fusion. Paints the tabs, and adds the font tools and the tab menu. It asks Notepad++ for colours through the functions that it exports for its plugins. |
+| [`toolbar.cpp`](toolbar.cpp) | Hides and adds toolbar buttons, and paints the gem. |
+| [`window.cpp`](window.cpp) | The settings window. |
 | [`themes.cpp`](themes.cpp) | The tools beside the theme list. Compiled against Notepad++'s own headers. It compares build IDs first and stays off in any other build. |
 | [`install.sh`](install.sh) | Builds and installs. The version of the Qt port is pinned to [`105b758`](https://github.com/Alexander-r/notepad-plus-plus/commit/105b758), the one this release was tested with. |
 
@@ -155,7 +153,7 @@ With the source of the Qt port in `npp` and its build in `npp/build`:
 cmake -S . -B build -DNPP_SOURCE_DIR=$PWD/npp -DNPP_BUILD_DIR=$PWD/npp/build
 cmake --build build
 export NPP_SOURCE_DIR=$PWD/npp NPP_BUILD_DIR=$PWD/npp/build
-./test-tabs && ./test-themes
+./test-tabs && ./test-themes && ./test-settings
 ```
 
 The tests run inside the real Notepad++, with throwaway settings and no window. They need the Qt Test module.
