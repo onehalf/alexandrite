@@ -135,12 +135,14 @@ change shows at once. **Undo Changes** goes back to how things were when you ope
 - **New buttons:** type part of any menu command, macro or Run entry, and press Enter. Its initials become the icon.
 - **Sizes:** toolbar icons, tab width, tab text and menu text. The icon size applies when Notepad++ is set to large icons.
 - **Unsaved files:** any colour for their square, and its place: top center, left of the name, bottom center or in place of the X. On the second page.
+- **＋ ▼ ✕ buttons:** right of the tabs, or in the menu bar. Vertical or hidden tabs always leave them in the menu bar.
+- **Dialogs:** an outline makes empty checkboxes and round buttons easier to see on a dark window. It can be turned off.
 - **The gem** can be hidden too. The shortcut and the menu entry stay.
 
 <details>
-<summary>The second page: tabs, menus and previews</summary>
+<summary>The second page: tabs, menus, dialogs and previews</summary>
 
-![Second page of the settings window: tab width and text size, menu text size, and checkboxes for the font and theme previews](docs/settings-sizes.png)
+![Second page of the settings window: tab width and text size, menu text size, the colour and place of the square of unsaved files with two sample tabs, the place of the ＋ ▼ ✕ buttons, and checkboxes for the dialogs and the previews](docs/settings-sizes.png)
 </details>
 
 It is all kept in `alexandrite.ini`, in the settings folder of Notepad++.
@@ -153,7 +155,7 @@ To match the pictures, open **Settings > Preferences**:
 ## Disclaimer
 
 > [!WARNING]
-> **This is version 0.2.0 of a hobby project.** It has been used on very few computers. It reaches into the internals of
+> **This is version 0.3.0 of a hobby project.** It has been used on very few computers. It reaches into the internals of
 > an editor that is itself a young port, so it can crash that editor. Keep backups of anything you care about. It comes
 > with no warranty of any kind; see sections 15 to 17 of the [licence](LICENSE).
 
@@ -178,7 +180,7 @@ Qt loads a style from a plugin when `QT_STYLE_OVERRIDE` names it. The launcher s
 | [`toolbar.cpp`](toolbar.cpp) | Hides and adds toolbar buttons, and paints the gem. |
 | [`window.cpp`](window.cpp) | The settings window. |
 | [`themes.cpp`](themes.cpp) | The tools beside the theme list. Compiled against Notepad++'s own headers. It compares build IDs first and stays off in any other build. |
-| [`install.sh`](install.sh) | Builds and installs. The version of the Qt port is pinned to [`3641e07`](https://github.com/onehalf/notepad-plus-plus/commit/3641e07), the one this release was tested with. |
+| [`install.sh`](install.sh) | Builds and installs. The version of the Qt port is pinned to [`b8053e8`](https://github.com/onehalf/notepad-plus-plus/commit/b8053e8), the one this release was tested with. |
 
 If an update of Notepad++ renames something that Alexandrite looks for, that feature stops and Notepad++ goes back to
 its own look there.
