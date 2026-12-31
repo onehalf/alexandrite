@@ -6,6 +6,7 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFont>
+#include <QPainter>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QString>
@@ -85,4 +86,20 @@ bool hasThemeTools();
 // The square of an unsaved file; its name keeps the orange of the theme. Kept as #rrggbb; without it the orange that suits the theme.
 constexpr char modifiedColourKey[] = "Tabs/modifiedColor";
 QColor modifiedColour();
-void applyModifiedColour();             // reads the setting again and shows it at once
+
+// Where that square is. Kept as a word; without it at the top, as in CudaText.
+constexpr char modifiedPlaceKey[] = "Tabs/modifiedPlace";
+enum class SquarePlace { topCentre, beforeName, bottomCentre, closeButton };
+struct SquarePlaceName { SquarePlace place; const char* key; const char* text; };
+constexpr SquarePlaceName squarePlaces[] = {
+	{ SquarePlace::topCentre, "top-center", "Top center" },
+	{ SquarePlace::beforeName, "before-name", "Left of the name" },
+	{ SquarePlace::bottomCentre, "bottom-center", "Bottom center" },
+	{ SquarePlace::closeButton, "close-button", "In place of the X" },
+};
+SquarePlace modifiedPlace();
+void applyModified();                   // reads both settings again and shows them at once
+
+// The tab of an unsaved file as the document tabs show it now, for the settings window. An invalid strip is a tab without a colour.
+QSize sampleTabSize();
+void paintSampleTab(QPainter* painter, const QRect& rect, const QString& name, const QColor& strip, bool isOver);

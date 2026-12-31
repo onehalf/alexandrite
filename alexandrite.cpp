@@ -61,6 +61,9 @@ namespace
 	constexpr int closeCentre = 9;  // from the right edge of the tab
 	constexpr int iconSize = 14;
 	constexpr int stripHeight = 4;
+	constexpr int squareSize = 5;
+	constexpr int squareRoom = squareSize + 4; // before a name
+	constexpr int closeSquareSize = 7; // in place of the X, which is 8
 
 	const QColor cXBackOver(0xB2, 0x47, 0x47);
 	const QColor cXBorderOver(0x5B, 0x24, 0x24);
@@ -158,6 +161,23 @@ namespace
 	QColor& chosenModifiedColour()
 	{
 		static QColor chosen = QColor::fromString(option(modifiedColourKey).toString());
+		return chosen;
+	}
+
+	SquarePlace readPlace()
+	{
+		const QString key = option(modifiedPlaceKey).toString();
+		for (const SquarePlaceName& name : squarePlaces)
+		{
+			if (key == QLatin1String(name.key))
+				return name.place;
+		}
+		return SquarePlace::topCentre;
+	}
+
+	SquarePlace& chosenPlace()
+	{
+		static SquarePlace chosen = readPlace();
 		return chosen;
 	}
 
@@ -784,7 +804,7 @@ namespace
 				if (element == SE_TabBarTabRightButton)
 				{
 					const QSize s = tab->rightButtonSize;
-					return QRect(QPoint(r.right() + 1 - closeCentre - s.width() / 2, r.center().y() + 1 - s.height() / 2), s);
+					return closeRect(r, s);
 				}
 				if (element == SE_TabBarTabLeftButton)
 				{
@@ -827,7 +847,11 @@ namespace
 		void drawPrimitive(PrimitiveElement element, const QStyleOption* option, QPainter* painter, const QWidget* widget) const override
 		{
 			if (element == PE_IndicatorTabClose && widget && docBar(widget->parentWidget()))
+			{
+				if (hasSquareAsClose(widget, option->state & (State_Raised | State_Sunken)))
+					return; // the label has painted it
 				return drawClose(option, painter);
+			}
 			if ((element == PE_IndicatorTabTearLeft || element == PE_IndicatorTabTearRight) && docBar(widget))
 				return; // the jagged edge of a tab scrolled half out of view
 			if (const auto* item = element == PE_PanelItemViewItem ? qstyleoption_cast<const QStyleOptionViewItem*>(option) : nullptr)
@@ -874,13 +898,86 @@ namespace
 			QProxyStyle::drawComplexControl(control, option, painter, widget);
 		}
 
+		static void drawSample(QPainter* painter, const QRect& rect, const QString& name, const QColor& strip, bool isOver)
+		{
+			const QTabBar* bar = nppWindow() ? barOfView(nppWindow(), 0) : nullptr;
+			const bool isInColumn = bar && isColumn(bar);
+			drawTab(painter, rect, strip, false, isOver, isInColumn, true);
+			const int left = isInColumn ? padding + stripHeight : padding;
+			const int room = chosenPlace() == SquarePlace::beforeName ? squareRoom : 0;
+			const QRect text = rect.adjusted(left + room, 0, -closeCentre - closeSize / 2 - 3, 0);
+			painter->setPen(colours().modified);
+			painter->drawText(text, Qt::AlignLeft | Qt::AlignVCenter | Qt::TextSingleLine, painter->fontMetrics().elidedText(name, Qt::ElideMiddle, text.width()));
+			if (chosenPlace() != SquarePlace::closeButton || isOver)
+			{
+				QStyleOption close;
+				close.rect = closeRect(rect, QSize(closeSize, closeSize));
+				close.state = State_Enabled;
+				drawClose(&close, painter);
+			}
+			if (chosenPlace() != SquarePlace::closeButton || !isOver)
+				drawSquare(painter, rect, rect.left() + left, strip.isValid() && !isInColumn, backOf(false, isOver));
+		}
+
 	private:
+		static QRect closeRect(const QRect& tab, const QSize& size)
+		{
+			return QRect(QPoint(tab.right() + 1 - closeCentre - size.width() / 2, tab.center().y() + 1 - size.height() / 2), size);
+		}
+
+		static bool isUnderMouse(const QTabBar* bar, int tab)
+		{
+			return bar->underMouse() && bar->tabAt(bar->mapFromGlobal(QCursor::pos())) == tab;
+		}
+
+		// The X of an unsaved file gives its place to the square until the mouse is on the tab
+		static bool hasSquareAsClose(const QWidget* button, bool isOver)
+		{
+			if (chosenPlace() != SquarePlace::closeButton || isOver)
+				return false;
+			const QTabBar* bar = docBar(button->parentWidget());
+			for (int i = 0; i < bar->count(); ++i)
+			{
+				if (bar->tabButton(i, QTabBar::RightSide) == button)
+					return statusOf(bar->tabIcon(i)) == Status::modified && !isUnderMouse(bar, i);
+			}
+			return false;
+		}
+
+		static void drawSquare(QPainter* painter, const QRect& tab, int labelLeft, bool hasStripAbove, const QColor& back)
+		{
+			DevicePixels device(painter);
+			const QRect r = device.map(tab);
+			const auto scaled = [&device](int size) { return qRound(size * device.scale()); };
+			const SquarePlace place = chosenPlace();
+			const int size = scaled(place == SquarePlace::closeButton ? closeSquareSize : squareSize);
+			QPoint at(r.center().x() - size / 2, r.top() + 1);
+			if (place == SquarePlace::beforeName)
+				at = QPoint(device.map(QRect(labelLeft, tab.top(), 1, 1)).left(), r.top() + (r.height() - size + 1) / 2);
+			else if (place == SquarePlace::bottomCentre)
+				at.setY(r.bottom() - size);
+			else if (place == SquarePlace::closeButton)
+			{
+				const QRect close = device.map(closeRect(tab, QSize(closeSize, closeSize)));
+				at = QPoint(close.left() + (close.width() - size) / 2, close.top() + (close.height() - size) / 2);
+			}
+			const QRect square(at, QSize(size, size));
+			// A gap, or a square on a strip of nearly its colour would not show
+			if (hasStripAbove && place == SquarePlace::topCentre)
+			{
+				const int gap = scaled(2);
+				painter->fillRect(square.adjusted(-gap, 0, gap, 0), back);
+			}
+			painter->fillRect(square, modifiedColour());
+		}
+
 		void prepareMenu() { addTabColour(static_cast<QMenu*>(sender())); }
 
 		// The line of pixels at the side where the text is
-		static QRect textEdge(const QRect& r, const QTabBar* bar)
+		static QRect textEdge(const QRect& r, const QTabBar* bar) { return textEdge(r, isColumn(bar)); }
+		static QRect textEdge(const QRect& r, bool isInColumn)
 		{
-			return isColumn(bar) ? QRect(r.right(), r.top(), 1, r.height()) : QRect(r.left(), r.bottom(), r.width(), 1);
+			return isInColumn ? QRect(r.right(), r.top(), 1, r.height()) : QRect(r.left(), r.bottom(), r.width(), 1);
 		}
 
 		// The tabs right above a text view, or right at its left
@@ -900,29 +997,37 @@ namespace
 
 		static void drawShape(const QStyleOptionTab* tab, QPainter* painter, const QTabBar* bar)
 		{
-			const Colours& c = colours();
-			const bool isActive = tab->state & State_Selected;
+			drawTab(painter, tab->rect, tabColour(bar, tab->tabIndex), tab->state & State_Selected, isLit(tab, bar), isColumn(bar), tab->tabIndex == bar->count() - 1);
+		}
+
+		static bool isLit(const QStyleOptionTab* tab, const QTabBar* bar)
+		{
 			const QVariant menuTab = bar->property(menuTabProperty);
-			const bool isOver = (tab->state & State_MouseOver) || (menuTab.isValid() && menuTab.toInt() == tab->tabIndex);
-			const QColor back = isActive ? c.active : isOver ? c.over : c.passive;
+			return (tab->state & State_MouseOver) || (menuTab.isValid() && menuTab.toInt() == tab->tabIndex);
+		}
+
+		static QColor backOf(bool isActive, bool isOver) { return isActive ? colours().active : isOver ? colours().over : colours().passive; }
+
+		static void drawTab(QPainter* painter, const QRect& rect, const QColor& strip, bool isActive, bool isOver, bool isInColumn, bool isLast)
+		{
+			const Colours& c = colours();
 			const QColor border = isActive ? c.borderActive : c.borderPassive;
 
 			DevicePixels device(painter);
-			const QRect r = device.map(tab->rect);
-			painter->fillRect(r, back);
+			const QRect r = device.map(rect);
+			painter->fillRect(r, backOf(isActive, isOver));
 			if (!isActive) // the active tab is open towards the text
-				painter->fillRect(textEdge(r, bar), c.borderActive);
-			const QColor strip = tabColour(bar, tab->tabIndex);
+				painter->fillRect(textEdge(r, isInColumn), c.borderActive);
 			const int stripSize = qRound(stripHeight * device.scale());
-			if (isColumn(bar))
+			if (isInColumn)
 			{
 				const int length = isActive ? r.width() : r.width() - 1;
 				painter->fillRect(QRect(r.left(), r.top(), 1, r.height()), border);
 				painter->fillRect(QRect(r.left(), r.top(), length, 1), border);
-				if (isActive || tab->tabIndex == bar->count() - 1) // otherwise the next tab has the line
+				if (isActive || isLast) // otherwise the next tab has the line
 					painter->fillRect(QRect(r.left(), r.bottom(), length, 1), border);
 				if (strip.isValid())
-					painter->fillRect(QRect(r.left() + 1, r.top() + 1, stripSize, r.height() - 1 - (isActive || tab->tabIndex == bar->count() - 1)), strip);
+					painter->fillRect(QRect(r.left() + 1, r.top() + 1, stripSize, r.height() - 1 - (isActive || isLast)), strip);
 				return;
 			}
 			const int side = isActive ? r.height() : r.height() - 1;
@@ -946,10 +1051,14 @@ namespace
 			QRect text = tab->rect.adjusted(leftPadding(bar), 0, -padding, 0);
 			if (isShown(QTabBar::LeftSide))
 				text.setLeft(tab->rect.left() + leftPadding(bar) + tab->leftButtonSize.width() + 1);
-			if (isShown(QTabBar::RightSide))
+			const Status status = statusOf(tab->icon);
+			const bool isAsClose = status == Status::modified && chosenPlace() == SquarePlace::closeButton;
+			if (isShown(QTabBar::RightSide) || isAsClose)
 				text.setRight(tab->rect.right() - closeCentre - closeSize / 2 - 3);
 
-			const Status status = statusOf(tab->icon);
+			const int labelLeft = text.left();
+			if (chosenPlace() == SquarePlace::beforeName && status != Status::other) // on saved files too, or the name would jump at the first change
+				text.setLeft(labelLeft + squareRoom);
 			if (status == Status::other) // read-only or monitored
 			{
 				const QRect icon(text.left(), text.center().y() + 1 - iconSize / 2, iconSize, iconSize);
@@ -972,13 +1081,9 @@ namespace
 			painter->drawText(text, Qt::AlignLeft | Qt::AlignVCenter | Qt::TextSingleLine, tab->fontMetrics.elidedText(name, Qt::ElideMiddle, text.width()));
 			painter->restore();
 
-			if (status == Status::modified)
-			{
-				DevicePixels device(painter);
-				const QRect r = device.map(tab->rect);
-				const int size = qRound(5 * device.scale());
-				painter->fillRect(QRect(r.center().x() - size / 2, r.top() + 1, size, size), modifiedColour());
-			}
+			// The X, if there is one, comes back under the mouse
+			if (status == Status::modified && !(isAsClose && isShown(QTabBar::RightSide) && isUnderMouse(bar, tab->tabIndex)))
+				drawSquare(painter, tab->rect, labelLeft, !isColumn(bar) && tabColour(bar, tab->tabIndex).isValid(), backOf(tab->state & State_Selected, isLit(tab, bar)));
 		}
 
 		static void drawClose(const QStyleOption* option, QPainter* painter)
@@ -1121,8 +1226,23 @@ void applySizes()
 
 QColor modifiedColour() { return chosenModifiedColour().isValid() ? chosenModifiedColour() : colours().modified; }
 
-void applyModifiedColour()
+SquarePlace modifiedPlace() { return chosenPlace(); }
+
+QSize sampleTabSize()
 {
+	const QFontMetrics metrics(tabFont(QApplication::font(), sizes().tabFontPercent));
+	return QSize(qMin(sizes().tabWidth, defaultTabWidth), qMax(tabHeight, metrics.height() + 4));
+}
+
+void paintSampleTab(QPainter* painter, const QRect& rect, const QString& name, const QColor& strip, bool isOver)
+{
+	painter->setFont(tabFont(QApplication::font(), sizes().tabFontPercent));
+	AlexandriteStyle::drawSample(painter, rect, name, strip, isOver);
+}
+
+void applyModified()
+{
+	chosenPlace() = readPlace();
 	chosenModifiedColour() = QColor::fromString(option(modifiedColourKey).toString());
 	for (const int view : { 0, 1 })
 	{

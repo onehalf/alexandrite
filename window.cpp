@@ -7,11 +7,13 @@
 #include <QAbstractItemView>
 #include <QApplication>
 #include <QCheckBox>
+#include <QComboBox>
 #include <QCompleter>
 #include <QFormLayout>
 #include <QGridLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMouseEvent>
 #include <QPixmap>
 #include <QPointer>
 #include <QPushButton>
@@ -42,7 +44,7 @@ namespace
 	constexpr char monospacedKey[] = "FontList/monospacedOnly";
 
 	// Everything that the window can change, and so what Undo Changes and Restore Defaults are about
-	constexpr const char* allKeys[] = { iconsKey, tabFontKey, tabWidthKey, menuFontKey, hiddenKey, addedKey, gemKey, rightClickKey, modifiedColourKey,
+	constexpr const char* allKeys[] = { iconsKey, tabFontKey, tabWidthKey, menuFontKey, hiddenKey, addedKey, gemKey, rightClickKey, modifiedColourKey, modifiedPlaceKey,
 		themePreviewKey, keepSizeKey, fontPreviewKey, monospacedKey };
 
 	// As large as what is in it, if the screen allows
@@ -51,6 +53,43 @@ namespace
 	public:
 		QSize sizeHint() const override { return widget() ? widget()->sizeHint() : QScrollArea::sizeHint(); }
 		QSize minimumSizeHint() const override { return { sizeHint().width() + verticalScrollBar()->sizeHint().width(), 160 }; }
+	};
+
+	// Two tabs of unsaved files, without and with a colour, because perhaps none is open
+	class SampleTabs final : public QWidget
+	{
+	public:
+		SampleTabs()
+		{
+			setMouseTracking(true);
+			setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+		}
+		QSize sizeHint() const override { return { 2 * sampleTabSize().width() + space, sampleTabSize().height() }; }
+
+	protected:
+		void paintEvent(QPaintEvent*) override
+		{
+			QPainter painter(this);
+			paintSampleTab(&painter, tab(0), QStringLiteral("unsaved.txt"), {}, _over == 0);
+			paintSampleTab(&painter, tab(1), QStringLiteral("colored.txt"), QColor(0xE0, 0x55, 0x55), _over == 1);
+		}
+		void mouseMoveEvent(QMouseEvent* event) override
+		{
+			const QPoint position = event->position().toPoint();
+			setOver(tab(0).contains(position) ? 0 : tab(1).contains(position) ? 1 : -1);
+		}
+		void leaveEvent(QEvent*) override { setOver(-1); }
+
+	private:
+		static constexpr int space = 8;
+		static QRect tab(int index) { return QRect(QPoint(index * (sampleTabSize().width() + space), 0), sampleTabSize()); }
+		void setOver(int index)
+		{
+			if (_over != index)
+				update();
+			_over = index;
+		}
+		int _over = -1;
 	};
 
 	constexpr int columns = 3;
@@ -319,11 +358,33 @@ QWidget* SettingsWindow::textPage()
 		if (!picked)
 			return;
 		setOption(modifiedColourKey, picked->isValid() ? QVariant(picked->name()) : QVariant());
-		applyModifiedColour();
-		showModifiedColour();
+		applyModified();
+		showModified();
 		updateFooter();
 	});
-	form->addRow(QStringLiteral("Unsaved files"), _modified);
+	_place = new QComboBox;
+	_place->setObjectName(QStringLiteral("modifiedPlace"));
+	_place->setAccessibleName(QStringLiteral("Place of the square of unsaved files"));
+	_place->setToolTip(QStringLiteral("Where the square is on the tab.\nIn place of the X: the X comes back when you point at the tab."));
+	for (const SquarePlaceName& name : squarePlaces)
+		_place->addItem(QLatin1String(name.text), QLatin1String(name.key));
+	connect(_place, &QComboBox::currentIndexChanged, this, [this](int index)
+	{
+		if (_isLoading)
+			return;
+		setOption(modifiedPlaceKey, index == 0 ? QVariant() : _place->itemData(index)); // the first is the default
+		applyModified();
+		updateFooter();
+	});
+	auto* unsaved = new QHBoxLayout;
+	unsaved->setSpacing(gap / 2);
+	unsaved->addWidget(_modified);
+	unsaved->addWidget(_place);
+	unsaved->addStretch();
+	form->addRow(QStringLiteral("Unsaved files"), unsaved);
+	_sample = new SampleTabs;
+	_sample->setObjectName(QStringLiteral("sampleTabs"));
+	form->addRow(QString(), _sample);
 	form->addRow(option(QStringLiteral("Right-clicking a tab also switches to it"), rightClickKey, false));
 
 	heading(QStringLiteral("Menus"));
@@ -370,7 +431,7 @@ void SettingsWindow::load()
 	for (auto check = _checks.cbegin(); check != _checks.cend(); ++check)
 		check->box->setChecked(::option(check.key().constData(), check->fallback).toBool());
 
-	showModifiedColour();
+	showModified();
 
 	const bool isLarge = hasLargeIcons();
 	_smallIcons->setVisible(!isLarge);
@@ -544,18 +605,25 @@ void SettingsWindow::sizeChanged(const char* key, int value)
 	updateFooter();
 }
 
-void SettingsWindow::showModifiedColour()
+void SettingsWindow::showModified()
 {
 	QPixmap swatch(_modified->iconSize());
 	swatch.fill(modifiedColour());
 	_modified->setIcon(swatch);
 	_modified->setText(::option(modifiedColourKey).isValid() ? modifiedColour().name().toUpper() : QStringLiteral("Default"));
+	for (int i = 0; i < _place->count(); ++i)
+	{
+		if (squarePlaces[i].place == modifiedPlace())
+			_place->setCurrentIndex(i);
+	}
 }
 
 void SettingsWindow::updateFooter()
 {
 	const QFont font = tabFont(QApplication::font(), Sizes::read().tabFontPercent);
 	_tabPoints->setText(QStringLiteral("%1 pt").arg(font.pointSizeF()));
+	_sample->updateGeometry(); // the width and the text size are theirs too
+	_sample->update();
 	const Values now = values();
 	_undo->setEnabled(now != _before);
 	_defaults->setEnabled(!now.isEmpty());
@@ -590,7 +658,7 @@ void SettingsWindow::put(const Values& values)
 	}
 	write(); // the Style Configurator has saved its own
 	applySizes();
-	applyModifiedColour();
+	applyModified();
 	if (ToolbarTools::instance())
 		ToolbarTools::instance()->refresh(); // and this window follows
 	else

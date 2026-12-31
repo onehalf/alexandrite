@@ -12,6 +12,7 @@
 #include <QAction>
 #include <QApplication>
 #include <QCheckBox>
+#include <QComboBox>
 #include <QCompleter>
 #include <QContextMenuEvent>
 #include <QDialog>
@@ -324,12 +325,91 @@ namespace
 		CHECK(square() == orange && !saved("Tabs/modifiedColor").isValid() && modified->text() == QStringLiteral("Default"));
 		choose(red); // for Undo Changes
 
+		// Its place, on the tab at once
+		auto* place = window()->findChild<QComboBox*>(QStringLiteral("modifiedPlace"));
+		NEED(place && place->count() == 4 && place->currentIndex() == 0);
+		const auto isRed = [](const QPoint& position)
+		{
+			const QImage image = tabs()->grab().toImage();
+			return image.pixelColor((QPointF(position) * image.devicePixelRatio()).toPoint()) == QColor(255, 0, 0);
+		};
+		const char* const keys[] = { "", "before-name", "bottom-center", "close-button" };
+		auto* other = static_cast<Buffer*>(tabs()->tabData(1).value<void*>()); // one with a strip, for the pictures
+		other->setDirty(true);
+		other->setDocColorId(0x1E05555);
+		QPoint spots[4];
+		const auto tryAll = [&](bool isColumn)
+		{
+			const QRect r = tabs()->tabRect(0);
+			spots[0] = { r.center().x(), r.top() + 3 };
+			spots[1] = { r.left() + (isColumn ? 12 : 8), r.center().y() + 1 };
+			spots[2] = { r.center().x(), r.bottom() - 3 };
+			spots[3] = { r.right() + 1 - 9, r.center().y() + 1 };
+			for (const int i : { 1, 2, 3, 0, 3 })
+			{
+				place->setCurrentIndex(i);
+				CHECK(saved("Tabs/modifiedPlace").toString() == QLatin1String(keys[i]));
+				for (int spot = 0; spot < 4; ++spot)
+					CHECK(isRed(spots[spot]) == (spot == i));
+				picture(QStringLiteral("place%1%2").arg(i).arg(isColumn ? QStringLiteral("-vertical") : QString()));
+			}
+		};
+		QTest::mouseMove(nppMainWindow(), QPoint(600, 800)); // not on a tab
+		status |= TAB_VERTICAL;
+		::SendMessage(nppMainWindow(), NPPM_INTERNAL_VERTICALTABBAR, 0, 0);
+		QTest::qWait(100);
+		tryAll(true);
+		status &= ~TAB_VERTICAL;
+		::SendMessage(nppMainWindow(), NPPM_INTERNAL_VERTICALTABBAR, 0, 0);
+		QTest::qWait(100);
+		tryAll(false);
+		other->setDirty(false);
+		other->setDocColorId(-1);
+		// The name of a file stays where it is when it is saved
+		const auto textLeft = []()
+		{
+			const QImage image = tabs()->grab().toImage();
+			const qreal scale = image.devicePixelRatio();
+			const QRect r = tabs()->tabRect(0);
+			const QColor back = image.pixelColor((QPointF(r.center().x(), r.center().y()) * scale).toPoint());
+			for (int x = qRound((r.left() + 13) * scale); x < r.center().x() * scale; ++x)
+				for (int y = qRound((r.top() + 7) * scale); y < (r.bottom() - 6) * scale; ++y)
+					if (std::abs(image.pixelColor(x, y).lightness() - back.lightness()) > 30) return x;
+			return -1;
+		};
+		auto* saving = static_cast<Buffer*>(tabs()->tabData(0).value<void*>());
+		place->setCurrentIndex(1);
+		const int unsavedLeft = textLeft();
+		saving->setDirty(false);
+		QTest::qWait(50);
+		CHECK(unsavedLeft > 0 && textLeft() == unsavedLeft && !isRed(spots[1]));
+		saving->setDirty(true);
+		QTest::qWait(50);
+		place->setCurrentIndex(3);
+
+		// The X is back under the mouse, and only there
+		QTest::mouseMove(tabs(), tabs()->tabRect(0).center());
+		QTest::qWait(50);
+		CHECK(!isRed(spots[3]));
+		picture(QStringLiteral("place-over"));
+		QTest::mouseMove(tabs(), tabs()->tabRect(1).center());
+		QTest::qWait(50);
+		CHECK(isRed(spots[3]));
+		// Without an X the square is still there
+		QWidget* close = tabs()->tabButton(0, QTabBar::RightSide);
+		NEED(close);
+		const bool wasHidden = close->isHidden();
+		close->hide();
+		CHECK(isRed(spots[3]));
+		close->setHidden(wasHidden);
+
 		// Undo: as it was when the window was opened, with Print hidden
 		push(QStringLiteral("Undo Changes"))->click();
 		CHECK(!button(IDM_FILE_PRINT)->isVisible() && button(IDM_MACRO_STARTRECORDINGMACRO)->isVisible());
 		CHECK(!named(QStringLiteral("Trim Trailing Space")) && !saved("Toolbar/added").isValid());
 		CHECK(toolbar()->iconSize() == QSize(24, 24) && tabs()->tabRect(0).width() == 170 && !saved("Tabs/rightClickSelects").isValid());
 		CHECK(square() == orange && !saved("Tabs/modifiedColor").isValid() && modified->text() == QStringLiteral("Default"));
+		CHECK(place->currentIndex() == 0 && !saved("Tabs/modifiedPlace").isValid());
 		static_cast<Buffer*>(tabs()->tabData(0).value<void*>())->setDirty(false);
 		CHECK(!push(QStringLiteral("Undo Changes"))->isEnabled());
 		push(QStringLiteral("Restore Defaults"))->click();

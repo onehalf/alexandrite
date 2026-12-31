@@ -9,6 +9,7 @@
 #include <QVariant>
 
 class QCheckBox;
+class QComboBox;
 class QGridLayout;
 class QLabel;
 class QLineEdit;
@@ -42,7 +43,7 @@ private:
 	void addFound(const QModelIndex& index);
 	void sizeChanged(const char* key, int value);
 	void updateFooter();
-	void showModifiedColour();
+	void showModified();
 	static Values values();
 	void put(const Values& values);
 
@@ -59,6 +60,8 @@ private:
 	QLabel* _smallIcons = nullptr;
 	QLabel* _tabPoints = nullptr;
 	QPushButton* _modified = nullptr;
+	QComboBox* _place = nullptr;
+	QWidget* _sample = nullptr;
 	QPushButton* _undo = nullptr;
 	QPushButton* _defaults = nullptr;
 	bool _isLoading = false;
