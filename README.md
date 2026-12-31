@@ -134,6 +134,7 @@ change shows at once. **Undo Changes** goes back to how things were when you ope
 - **Toolbar buttons:** untick the ones you never use, or right-click one on the toolbar and hide it there.
 - **New buttons:** type part of any menu command, macro or Run entry, and press Enter. Its initials become the icon.
 - **Sizes:** toolbar icons, tab width, tab text and menu text. The icon size applies when Notepad++ is set to large icons.
+- **Scrolling:** lines per step of the mouse wheel. At 125%, multiples of 4 are the fastest.
 - **Unsaved files:** any colour for their square, and its place: top center, left of the name, bottom center or in place of the X. On the second page.
 - **＋ ▼ ✕ buttons:** right of the tabs, or in the menu bar. Vertical or hidden tabs always leave them in the menu bar.
 - **Dialogs:** an outline makes empty checkboxes and round buttons easier to see on a dark window. It can be turned off.

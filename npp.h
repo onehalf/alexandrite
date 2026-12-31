@@ -80,12 +80,13 @@ inline void showHintClearly(QLineEdit* field)
 // The sizes, from alexandrite.ini or else from an environment variable of the launcher
 struct Sizes
 {
-	int toolbarIcons, tabFontPercent, tabWidth, menuFont;
+	int toolbarIcons, tabFontPercent, tabWidth, menuFont, wheelLines;
 
 	static constexpr int minIcons = 12, maxIcons = 64;
 	static constexpr int minTabFont = 50, maxTabFont = 150;
 	static constexpr int minTabWidth = 80, maxTabWidth = 400;
 	static constexpr int minMenuFont = 6, maxMenuFont = 24; // 0 leaves the font alone
+	static constexpr int minWheel = 1, maxWheel = 20;       // 0 leaves it to Qt
 
 	static Sizes read();
 };

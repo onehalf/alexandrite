@@ -37,6 +37,7 @@ namespace
 	constexpr char tabFontKey[] = "Sizes/tabFontPercent";
 	constexpr char tabWidthKey[] = "Sizes/tabWidth";
 	constexpr char menuFontKey[] = "Sizes/menuFont";
+	constexpr char wheelKey[] = "Sizes/wheelLines";
 	constexpr char hiddenKey[] = "Toolbar/hidden";
 	constexpr char addedKey[] = "Toolbar/added";
 	constexpr char gemKey[] = "Toolbar/showGem";
@@ -47,7 +48,7 @@ namespace
 	constexpr char monospacedKey[] = "FontList/monospacedOnly";
 
 	// Everything that the window can change, and so what Undo Changes and Restore Defaults are about
-	constexpr const char* allKeys[] = { iconsKey, tabFontKey, tabWidthKey, menuFontKey, hiddenKey, addedKey, gemKey, rightClickKey, modifiedColourKey, modifiedPlaceKey, rowButtonsKey, boxOutlineKey,
+	constexpr const char* allKeys[] = { iconsKey, tabFontKey, tabWidthKey, menuFontKey, wheelKey, hiddenKey, addedKey, gemKey, rightClickKey, modifiedColourKey, modifiedPlaceKey, rowButtonsKey, boxOutlineKey,
 		themePreviewKey, keepSizeKey, fontPreviewKey, monospacedKey };
 
 	// As large as what is in it, if the screen allows
@@ -467,6 +468,18 @@ QWidget* SettingsWindow::textPage()
 	row(QStringLiteral("Text size"), menuFont);
 	menuFont->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
 
+	heading(QStringLiteral("Scrolling"));
+	auto* wheel = new QSpinBox;
+	wheel->setRange(Sizes::minWheel - 1, Sizes::maxWheel);
+	wheel->setAccessibleName(QStringLiteral("Lines per wheel step"));
+	wheel->setToolTip(QStringLiteral("In the text and in lists.\nAt a scale of 125%, multiples of 4 scroll the text faster: only the new lines have to be drawn.\nAt 150% these are the multiples of 2."));
+	wheel->setSpecialValueText(QStringLiteral("Default"));
+	wheel->setKeyboardTracking(false);
+	connect(wheel, &QSpinBox::valueChanged, this, [this](int value) { sizeChanged(wheelKey, value); });
+	_sizes.insert(wheelKey, { nullptr, wheel });
+	row(QStringLiteral("Lines per wheel step"), wheel);
+	wheel->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+
 	heading(QStringLiteral("Dialogs"));
 	QCheckBox* outline = option(QStringLiteral("Outline checkboxes and round buttons"), boxOutlineKey, true);
 	outline->setToolTip(QStringLiteral("In Preferences, Find and the other dialogs of Notepad++.\nWithout it, empty ones are hard to see on a dark window."));
@@ -503,6 +516,7 @@ void SettingsWindow::load()
 	show(tabWidthKey, now.tabWidth);
 	show(tabFontKey, now.tabFontPercent);
 	show(menuFontKey, now.menuFont);
+	show(wheelKey, now.wheelLines);
 	for (auto check = _checks.cbegin(); check != _checks.cend(); ++check)
 		check->box->setChecked(::option(check.key().constData(), check->fallback).toBool());
 

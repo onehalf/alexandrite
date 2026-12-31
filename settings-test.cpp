@@ -9,6 +9,7 @@
 #include "menuCmdID.h"
 #include "resource.h"
 
+#include <QAbstractScrollArea>
 #include <QAction>
 #include <QApplication>
 #include <QCheckBox>
@@ -23,6 +24,7 @@
 #include <QPushButton>
 #include <QRadioButton>
 #include <QScreen>
+#include <QScrollBar>
 #include <QSettings>
 #include <QSlider>
 #include <QSpinBox>
@@ -32,9 +34,11 @@
 #include <QTimer>
 #include <QToolBar>
 #include <QToolButton>
+#include <QWheelEvent>
 
 #include <cstdio>
 #include <functional>
+#include <string>
 #include <unistd.h>
 
 namespace
@@ -274,9 +278,7 @@ namespace
 		::SendMessage(nppMainWindow(), NPPM_INTERNAL_REDUCETABBAR, 0, 0);
 		QTest::qWait(30);
 		CHECK(tabs()->font().pointSizeF() == points && tabs()->height() == height);
-		QSpinBox* menuFont = nullptr;
-		for (QSpinBox* found : window()->findChildren<QSpinBox*>())
-			if (!found->specialValueText().isEmpty()) menuFont = found;
+		QSpinBox* menuFont = spin(QStringLiteral("Menu text size"));
 		NEED(menuFont);
 		const auto menuBarPoints = []() { return nppMainWindow()->findChild<QMenuBar*>()->font().pointSize(); };
 		CHECK(menuFont->value() == 13 && QApplication::font("QMenu").pointSize() == 13 && menuBarPoints() == 13); // from the start, see test-settings
@@ -284,6 +286,29 @@ namespace
 		CHECK(QApplication::font("QMenu").pointSize() == 17 && menuBarPoints() == 17);
 		menuFont->setValue(menuFont->minimum());
 		CHECK(QApplication::font("QMenu").pointSize() == QApplication::font().pointSize());
+		{
+			// The wheel, in the text itself. The start value is from test-settings.
+			QSpinBox* wheel = spin(QStringLiteral("Lines per wheel step"));
+			NEED(wheel && wheel->value() == 5);
+			auto* area = qobject_cast<QAbstractScrollArea*>(editor);
+			NEED(area);
+			::SendMessage(editor, 2181, 0, reinterpret_cast<LPARAM>(std::string(500, '\n').c_str())); // SCI_SETTEXT
+			QTest::qWait(50);
+			const auto step = [area]()
+			{
+				area->verticalScrollBar()->setValue(0);
+				const QPointF at(20, 20);
+				QWheelEvent down(at, area->viewport()->mapToGlobal(at), {}, { 0, -120 }, Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+				QApplication::sendEvent(area->viewport(), &down);
+				return area->verticalScrollBar()->value();
+			};
+			CHECK(step() == 5);
+			wheel->setValue(4);
+			CHECK(step() == 4 && saved("Sizes/wheelLines").toInt() == 4);
+			wheel->setValue(wheel->minimum());
+			CHECK(step() == 3 && wheel->text() == QStringLiteral("Default")); // Qt's own
+			wheel->setValue(4);
+		}
 		box(QStringLiteral("Right-clicking a tab also switches to it"))->click();
 		{
 			QCheckBox plain(QStringLiteral("x")); // as in a dialog of Notepad++

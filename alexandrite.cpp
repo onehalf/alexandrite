@@ -615,6 +615,15 @@ namespace
 		}
 	}
 
+	// Qt has one number for the text and all lists
+	void applyWheel()
+	{
+		static const int original = QApplication::wheelScrollLines();
+		const int lines = sizes().wheelLines > 0 ? sizes().wheelLines : original;
+		if (QApplication::wheelScrollLines() != lines)
+			QApplication::setWheelScrollLines(lines);
+	}
+
 	// Qt leaves tooltips at 9 points, whatever the size of the dialogs. It forgets this font too.
 	void applyTipFont()
 	{
@@ -880,6 +889,7 @@ namespace
 			QProxyStyle::polish(app);
 			applyMenuFont();
 			applyTipFont();
+			applyWheel();
 		}
 
 		void polish(QWidget* widget) override
@@ -1441,6 +1451,7 @@ Sizes Sizes::read()
 		size("Sizes/tabFontPercent", "NPP_TAB_FONT_PERCENT", 100, minTabFont, maxTabFont),
 		size("Sizes/tabWidth", "NPP_TAB_WIDTH", defaultTabWidth, minTabWidth, maxTabWidth),
 		size("Sizes/menuFont", "NPP_MENU_FONT_SIZE", 0, minMenuFont, maxMenuFont),
+		size("Sizes/wheelLines", "NPP_WHEEL_LINES", 0, minWheel, maxWheel),
 	};
 }
 
@@ -1476,6 +1487,7 @@ void applySizes()
 {
 	sizes() = Sizes::read();
 	applyMenuFont();
+	applyWheel();
 	if (QToolBar* toolbar = mainToolBar())
 		applyIconSize(toolbar);
 	const QList<QTabBar*> bars = nppWindow() ? nppWindow()->findChildren<QTabBar*>() : QList<QTabBar*>();
