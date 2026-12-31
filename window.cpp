@@ -409,6 +409,7 @@ QWidget* SettingsWindow::textPage()
 	});
 	_place = new QComboBox;
 	_place->setObjectName(QStringLiteral("modifiedPlace"));
+	_place->installEventFilter(this);
 	_place->setAccessibleName(QStringLiteral("Place of the square of unsaved files"));
 	_place->setToolTip(QStringLiteral("Where the square is on the tab.\nIn place of the X: the X comes back when you point at the tab."));
 	for (const SquarePlaceName& name : squarePlaces)
@@ -432,6 +433,7 @@ QWidget* SettingsWindow::textPage()
 	row(QString(), _sample);
 	_rowButtons = new QComboBox;
 	_rowButtons->setObjectName(QStringLiteral("rowButtonsPlace"));
+	_rowButtons->installEventFilter(this);
 	_rowButtons->setAccessibleName(QStringLiteral("Place of the New, Open documents and Close buttons"));
 	_rowButtons->setToolTip(QStringLiteral("New file, list of open documents, and close.\nNext to the tabs, each of two views has its own."));
 	_rowButtons->addItem(QStringLiteral("Right of the tabs"));
@@ -793,6 +795,22 @@ void SettingsWindow::put(const Values& values)
 		load();
 }
 
+static bool isPageKey(const QKeyEvent* key)
+{
+	return (key->key() == Qt::Key_Tab || key->key() == Qt::Key_Backtab) && (key->modifiers() & Qt::ControlModifier);
+}
+
+// In Qt 6.4 a combo box keeps Ctrl+Tab, as if it were text to search for. Ignored here, the key goes on to the pages.
+bool SettingsWindow::eventFilter(QObject* object, QEvent* event)
+{
+	if (event->type() == QEvent::KeyPress && isPageKey(static_cast<QKeyEvent*>(event)))
+	{
+		event->ignore();
+		return true;
+	}
+	return QDialog::eventFilter(object, event);
+}
+
 // The Style Configurator or Preferences may have changed something meanwhile
 bool SettingsWindow::event(QEvent* event)
 {
@@ -801,8 +819,7 @@ bool SettingsWindow::event(QEvent* event)
 	if (event->type() == QEvent::ShortcutOverride)
 	{
 		// Goes through the pages here. Otherwise Notepad++ takes it and switches the document behind this window.
-		const auto* key = static_cast<QKeyEvent*>(event);
-		if ((key->key() == Qt::Key_Tab || key->key() == Qt::Key_Backtab) && (key->modifiers() & Qt::ControlModifier))
+		if (isPageKey(static_cast<QKeyEvent*>(event)))
 		{
 			event->accept();
 			return true;

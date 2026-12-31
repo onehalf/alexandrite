@@ -25,6 +25,7 @@ public:
 
 protected:
 	bool event(QEvent* event) override;
+	bool eventFilter(QObject* object, QEvent* event) override;
 
 private:
 	using Values = QMap<QByteArray, QVariant>;
