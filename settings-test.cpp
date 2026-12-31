@@ -31,6 +31,7 @@
 #include <QToolButton>
 
 #include <cstdio>
+#include <functional>
 #include <unistd.h>
 
 namespace
@@ -272,11 +273,55 @@ namespace
 		box(QStringLiteral("Right-clicking a tab also switches to it"))->click();
 		CHECK(saved("Tabs/rightClickSelects").toBool());
 
+		// The colour of unsaved files, on the tab at once
+		auto* modified = window()->findChild<QPushButton*>(QStringLiteral("modifiedColour"));
+		NEED(modified);
+		static_cast<Buffer*>(tabs()->tabData(0).value<void*>())->setDirty(true);
+		QTest::qWait(50);
+		const auto square = []()
+		{
+			const QImage image = tabs()->grab().toImage();
+			const QRect tab = tabs()->tabRect(0);
+			return image.pixelColor((QPointF(tab.center().x(), tab.top() + 3) * image.devicePixelRatio()).toPoint());
+		};
+		const auto choose = [&](const std::function<void(QDialog*)>& steps)
+		{
+			bool wasOpen = false;
+			QTimer::singleShot(200, nppMainWindow(), [&]()
+			{
+				auto* picker = nppMainWindow()->findChild<QDialog*>(QStringLiteral("alexandriteTabColour"));
+				if (!picker) return;
+				wasOpen = true;
+				steps(picker);
+				if (picker->isVisible()) { CHECK(!"the dialog is still open"); picker->reject(); }
+			});
+			modified->click();
+			CHECK(wasOpen);
+		};
+		const auto press = [](QDialog* picker, const QString& text)
+		{
+			for (QPushButton* found : picker->findChildren<QPushButton*>())
+				if (found->text() == text) return found->click();
+		};
+		const auto red = [](QDialog* picker) { QTest::mouseClick(picker->findChild<QWidget*>(QStringLiteral("cells")), Qt::LeftButton, Qt::NoModifier, QPoint(15, 45)); };
+		const QColor orange = square();
+		CHECK(orange.red() > orange.green() + 40 && orange.green() > orange.blue() && modified->text() == QStringLiteral("Default"));
+		choose(red);
+		CHECK(square() == QColor(255, 0, 0) && saved("Tabs/modifiedColor").toString() == QStringLiteral("#ff0000") && modified->text() == QStringLiteral("#FF0000"));
+		picture(QStringLiteral("modified"));
+		choose([&](QDialog* picker) { press(picker, QStringLiteral("Cancel")); });
+		CHECK(square() == QColor(255, 0, 0));
+		choose([&](QDialog* picker) { press(picker, QStringLiteral("&Default")); });
+		CHECK(square() == orange && !saved("Tabs/modifiedColor").isValid() && modified->text() == QStringLiteral("Default"));
+		choose(red); // for Undo Changes
+
 		// Undo: as it was when the window was opened, with Print hidden
 		push(QStringLiteral("Undo Changes"))->click();
 		CHECK(!button(IDM_FILE_PRINT)->isVisible() && button(IDM_MACRO_STARTRECORDINGMACRO)->isVisible());
 		CHECK(!named(QStringLiteral("Trim Trailing Space")) && !saved("Toolbar/added").isValid());
 		CHECK(toolbar()->iconSize() == QSize(24, 24) && tabs()->tabRect(0).width() == 170 && !saved("Tabs/rightClickSelects").isValid());
+		CHECK(square() == orange && !saved("Tabs/modifiedColor").isValid() && modified->text() == QStringLiteral("Default"));
+		static_cast<Buffer*>(tabs()->tabData(0).value<void*>())->setDirty(false);
 		CHECK(!push(QStringLiteral("Undo Changes"))->isEnabled());
 		push(QStringLiteral("Restore Defaults"))->click();
 		CHECK(button(IDM_FILE_PRINT)->isVisible());

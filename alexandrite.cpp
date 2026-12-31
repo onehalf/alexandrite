@@ -154,6 +154,13 @@ namespace
 		return current;
 	}
 
+	// What the user chose is shown as it is. Kept here because painting asks for it. Invalid if nothing was chosen.
+	QColor& chosenModifiedColour()
+	{
+		static QColor chosen = QColor::fromString(option(modifiedColourKey).toString());
+		return chosen;
+	}
+
 	// Notepad++ tints the whole tab after the style has painted it. This leaves that out: the strip shows the colour.
 	struct PlainTabBar : QTabBar
 	{
@@ -961,7 +968,7 @@ namespace
 				font.setPixelSize(QFontInfo(font).pixelSize());
 				painter->setFont(font);
 			}
-			painter->setPen(status == Status::modified ? colours().modified : colours().text);
+			painter->setPen(status == Status::modified ? modifiedColour() : colours().text);
 			painter->drawText(text, Qt::AlignLeft | Qt::AlignVCenter | Qt::TextSingleLine, tab->fontMetrics.elidedText(name, Qt::ElideMiddle, text.width()));
 			painter->restore();
 
@@ -970,7 +977,7 @@ namespace
 				DevicePixels device(painter);
 				const QRect r = device.map(tab->rect);
 				const int size = qRound(5 * device.scale());
-				painter->fillRect(QRect(r.center().x() - size / 2, r.top() + 1, size, size), colours().modified);
+				painter->fillRect(QRect(r.center().x() - size / 2, r.top() + 1, size, size), modifiedColour());
 			}
 		}
 
@@ -1109,6 +1116,18 @@ void applySizes()
 		applyTabFont(bar);
 		QEvent change(QEvent::StyleChange); // makes the bar measure its tabs again
 		QCoreApplication::sendEvent(bar, &change);
+	}
+}
+
+QColor modifiedColour() { return chosenModifiedColour().isValid() ? chosenModifiedColour() : colours().modified; }
+
+void applyModifiedColour()
+{
+	chosenModifiedColour() = QColor::fromString(option(modifiedColourKey).toString());
+	for (const int view : { 0, 1 })
+	{
+		if (QTabBar* bar = nppWindow() ? barOfView(nppWindow(), view) : nullptr)
+			bar->update();
 	}
 }
 

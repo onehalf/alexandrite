@@ -42,6 +42,7 @@ private:
 	void addFound(const QModelIndex& index);
 	void sizeChanged(const char* key, int value);
 	void updateFooter();
+	void showModifiedColour();
 	static Values values();
 	void put(const Values& values);
 
@@ -57,6 +58,7 @@ private:
 	QLineEdit* _search = nullptr;
 	QLabel* _smallIcons = nullptr;
 	QLabel* _tabPoints = nullptr;
+	QPushButton* _modified = nullptr;
 	QPushButton* _undo = nullptr;
 	QPushButton* _defaults = nullptr;
 	bool _isLoading = false;

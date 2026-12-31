@@ -267,7 +267,7 @@ namespace
 	class Picker final : public QDialog
 	{
 	public:
-		Picker(QWidget* parent, const QColor& old) : QDialog(parent), _old(old.isValid() ? static_cast<int>(old.rgb() & 0xFFFFFF) : none)
+		Picker(QWidget* parent, const QColor& old, const QString& noColourText = QStringLiteral("&No color")) : QDialog(parent), _old(old.isValid() ? static_cast<int>(old.rgb() & 0xFFFFFF) : none)
 		{
 			setObjectName(QStringLiteral("alexandriteTabColour"));
 			setFont(dialogFont(font()));
@@ -300,7 +300,7 @@ namespace
 			_more = new QPushButton(this);
 			_more->setToolTip(QStringLiteral("Show/Hide advanced options"));
 			_more->setFixedWidth(45);
-			_noColour = new QPushButton(QStringLiteral("&No color"), this);
+			_noColour = new QPushButton(noColourText, this);
 			_cancel = new QPushButton(QStringLiteral("Cancel"), this);
 			for (QPushButton* button : { _more, _noColour, _cancel })
 				button->setAutoDefault(false); // Enter in the filter must not remove the colour
@@ -639,6 +639,14 @@ namespace
 		return id > IDM_VIEW_TAB_COLOUR_NONE && id <= IDM_VIEW_TAB_COLOUR_NONE + 5;
 	}
 	bool isRemove(const QAction* action) { return action->data().toInt() == IDM_VIEW_TAB_COLOUR_NONE; }
+}
+
+std::optional<QColor> pickColour(QWidget* parent, const QColor& old, const QString& noColourText)
+{
+	Picker picker(parent, old, noColourText);
+	if (picker.exec() != QDialog::Accepted)
+		return {};
+	return picker.colour() == none ? QColor() : colourOf(picker.colour());
 }
 
 QColor tabColour(const QTabBar* bar, int index)

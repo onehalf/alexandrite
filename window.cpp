@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "window.h"
 #include "npp.h"
+#include "picker.h"
 #include "toolbar.h"
 
 #include <QAbstractItemView>
@@ -11,6 +12,7 @@
 #include <QGridLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QPixmap>
 #include <QPointer>
 #include <QPushButton>
 #include <QScreen>
@@ -40,7 +42,7 @@ namespace
 	constexpr char monospacedKey[] = "FontList/monospacedOnly";
 
 	// Everything that the window can change, and so what Undo Changes and Restore Defaults are about
-	constexpr const char* allKeys[] = { iconsKey, tabFontKey, tabWidthKey, menuFontKey, hiddenKey, addedKey, gemKey, rightClickKey,
+	constexpr const char* allKeys[] = { iconsKey, tabFontKey, tabWidthKey, menuFontKey, hiddenKey, addedKey, gemKey, rightClickKey, modifiedColourKey,
 		themePreviewKey, keepSizeKey, fontPreviewKey, monospacedKey };
 
 	// As large as what is in it, if the screen allows
@@ -305,6 +307,23 @@ QWidget* SettingsWindow::textPage()
 	_tabPoints = new QLabel;
 	_tabPoints->setToolTip(QStringLiteral("In percent of Settings > Preferences > General > Dialog Font"));
 	form->addRow(QStringLiteral("Text size"), sizeRow(tabFontKey, Sizes::minTabFont, Sizes::maxTabFont, QStringLiteral(" %"), QStringLiteral("Tab text size"), _tabPoints));
+	_modified = new QPushButton;
+	_modified->setObjectName(QStringLiteral("modifiedColour"));
+	_modified->setAccessibleName(QStringLiteral("Color of unsaved files"));
+	_modified->setToolTip(QStringLiteral("The name and the small square on the tab of an unsaved file.\nDefault is an orange that suits the theme."));
+	_modified->setAutoDefault(false);
+	_modified->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+	connect(_modified, &QPushButton::clicked, this, [this]()
+	{
+		const std::optional<QColor> picked = pickColour(this, modifiedColour(), QStringLiteral("&Default"));
+		if (!picked)
+			return;
+		setOption(modifiedColourKey, picked->isValid() ? QVariant(picked->name()) : QVariant());
+		applyModifiedColour();
+		showModifiedColour();
+		updateFooter();
+	});
+	form->addRow(QStringLiteral("Unsaved files"), _modified);
 	form->addRow(option(QStringLiteral("Right-clicking a tab also switches to it"), rightClickKey, false));
 
 	heading(QStringLiteral("Menus"));
@@ -350,6 +369,8 @@ void SettingsWindow::load()
 	show(menuFontKey, now.menuFont);
 	for (auto check = _checks.cbegin(); check != _checks.cend(); ++check)
 		check->box->setChecked(::option(check.key().constData(), check->fallback).toBool());
+
+	showModifiedColour();
 
 	const bool isLarge = hasLargeIcons();
 	_smallIcons->setVisible(!isLarge);
@@ -523,6 +544,14 @@ void SettingsWindow::sizeChanged(const char* key, int value)
 	updateFooter();
 }
 
+void SettingsWindow::showModifiedColour()
+{
+	QPixmap swatch(_modified->iconSize());
+	swatch.fill(modifiedColour());
+	_modified->setIcon(swatch);
+	_modified->setText(::option(modifiedColourKey).isValid() ? modifiedColour().name().toUpper() : QStringLiteral("Default"));
+}
+
 void SettingsWindow::updateFooter()
 {
 	const QFont font = tabFont(QApplication::font(), Sizes::read().tabFontPercent);
@@ -561,6 +590,7 @@ void SettingsWindow::put(const Values& values)
 	}
 	write(); // the Style Configurator has saved its own
 	applySizes();
+	applyModifiedColour();
 	if (ToolbarTools::instance())
 		ToolbarTools::instance()->refresh(); // and this window follows
 	else

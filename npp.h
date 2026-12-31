@@ -2,6 +2,7 @@
 // What the parts of Alexandrite share: the way to Notepad++, the settings, and what the settings window calls.
 #pragma once
 
+#include <QColor>
 #include <QCoreApplication>
 #include <QDir>
 #include <QFont>
@@ -80,3 +81,8 @@ QFont tabFont(QFont font, int percent); // the same, scaled
 bool hasLargeIcons();                   // Notepad++ is set to large toolbar icons, the ones that toolbarIcons replaces
 void applySizes();                      // reads the sizes again and shows them at once
 bool hasThemeTools();
+
+// The name and the square of an unsaved file. Kept as #rrggbb; without it the orange that suits the theme.
+constexpr char modifiedColourKey[] = "Tabs/modifiedColor";
+QColor modifiedColour();
+void applyModifiedColour();             // reads the setting again and shows it at once
