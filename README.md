@@ -26,9 +26,6 @@ theme, and it lets you try themes and fonts just by pointing at them. It is a pl
 - The active tab opens into the text, with no line between them.
 - Unsaved files have an orange name and a small orange square.
 - A coloured tab gets a strip along the top instead of a tint all over.
-- "Set Tab Color..." opens a copy of CudaText's colour dialog, with nine palettes and over 1,400 named colours, in place
-  of Notepad++'s five fixed colours. The colours are kept in the session. (Started without Alexandrite, Notepad++ shows
-  them as black.)
 - Every shade is worked out from the theme's background, and the text on it is adjusted to stay readable, on light
   themes too.
 
@@ -61,10 +58,29 @@ theme is back. Click to keep the new one.
 
 The menu works on the tab you clicked, and the file you are reading stays where it is.
 
+## Any colour for a tab
+
+<p>
+<img src="docs/palette-hexagon.png" width="32%" alt="The colour dialog with a hexagon of 142 colours">
+<img src="docs/palette-dragon.png" width="32%" alt="The same dialog with the 216 web colours in the shape called dragon">
+<img src="docs/palette-candles.png" width="32%" alt="The same dialog with the 216 web colours in four rows called candles">
+</p>
+
+"Set Tab Color..." in that menu opens a copy of CudaText's colour dialog in place of Notepad++'s five fixed colours. Press
+**>>** for all nine palettes. The largest has over 1,400 named colours; type part of a name to see only those that match.
+
+The colours are kept in the session. Started without Alexandrite, Notepad++ shows them as black.
+
+## Only the buttons you use
+
+![A shorter toolbar: half of the usual buttons are gone, Trim Trailing Space and Always on Top were added as TT and AO, and a small gem sits at the right end](docs/toolbar.png)
+
+Hide the toolbar buttons you never click, and add one for any menu command, macro or Run entry. **TT** here is Trim
+Trailing Space and **AO** is Always on Top. The gem at the right end opens the [settings](#settings).
+
 ## Smaller things
 
 - Toolbar icons at 24 pixels, between Notepad++'s own 16 and 32. Any size from 12 to 64 works.
-- Toolbar buttons can be hidden, and any menu command can get one. See [Settings](#settings).
 - Separate text sizes for tabs and menus.
 - Sharp one-pixel lines at fractional scales such as 125%.
 
@@ -109,15 +125,21 @@ Vertical tabs need [a fix](https://github.com/Alexander-r/notepad-plus-plus/issu
 
 ## Settings
 
-![The settings window: every toolbar button with a checkbox, in groups, and a search field that adds more](docs/settings.png)
-
 Click the small gem at the right end of the toolbar, press **Ctrl+Alt+A**, or open **Settings > Alexandrite**. Every
 change shows at once. **Undo Changes** goes back to how things were when you opened the window.
+
+![The settings window: every toolbar button with a checkbox, in groups, and a search field that adds more](docs/settings.png)
 
 - **Toolbar buttons:** untick the ones you never use, or right-click one on the toolbar and hide it there.
 - **New buttons:** type part of any menu command, macro or Run entry, and press Enter. Its initials become the icon.
 - **Sizes:** toolbar icons, tab width, tab text and menu text. The icon size applies when Notepad++ is set to large icons.
 - **The gem** can be hidden too. The shortcut and the menu entry stay.
+
+<details>
+<summary>The second page: tabs, menus and previews</summary>
+
+![Second page of the settings window: tab width and text size, menu text size, and checkboxes for the font and theme previews](docs/settings-sizes.png)
+</details>
 
 It is all kept in `alexandrite.ini`, in the settings folder of Notepad++.
 
