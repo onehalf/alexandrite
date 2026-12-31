@@ -466,8 +466,8 @@ QWidget* SettingsWindow::textPage()
 	menuFont->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
 
 	heading(QStringLiteral("Dialogs"));
-	QCheckBox* outline = option(QStringLiteral("Outline the checkboxes"), boxOutlineKey, true);
-	outline->setToolTip(QStringLiteral("In Preferences, Find and the other dialogs of Notepad++.\nWithout it, empty boxes are hard to see on a dark window."));
+	QCheckBox* outline = option(QStringLiteral("Outline checkboxes and round buttons"), boxOutlineKey, true);
+	outline->setToolTip(QStringLiteral("In Preferences, Find and the other dialogs of Notepad++.\nWithout it, empty ones are hard to see on a dark window."));
 	indented()->addWidget(outline);
 
 	heading(QStringLiteral("Style Configurator"));

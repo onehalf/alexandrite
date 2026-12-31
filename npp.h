@@ -120,7 +120,7 @@ enum class RowButtonsState { free, verticalTabs, hiddenTabs, removed }; // only 
 RowButtonsState rowButtonsState();
 void applyRowButtons();                 // reads the setting again and shows it at once
 
-// An outline around the checkboxes of Notepad++'s own dialogs. Those of Alexandrite always have it.
+// An outline around the checkboxes and round buttons of Notepad++'s own dialogs. Those of Alexandrite always have it.
 constexpr char boxOutlineKey[] = "Dialogs/checkboxOutline";
 void applyBoxOutline();                 // reads the setting again and shows it at once
 

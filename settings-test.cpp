@@ -21,6 +21,7 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QPushButton>
+#include <QRadioButton>
 #include <QScreen>
 #include <QSettings>
 #include <QSlider>
@@ -287,13 +288,15 @@ namespace
 		{
 			QCheckBox plain(QStringLiteral("x")); // as in a dialog of Notepad++
 			plain.resize(80, 30);
-			const QImage with = plain.grab().toImage();
-			auto* outline = box(QStringLiteral("Outline the checkboxes"));
+			QRadioButton round(QStringLiteral("x"));
+			round.resize(80, 30);
+			const QImage with = plain.grab().toImage(), roundWith = round.grab().toImage();
+			auto* outline = box(QStringLiteral("Outline checkboxes and round buttons"));
 			NEED(outline && outline->isChecked());
 			outline->click();
-			CHECK(!saved("Dialogs/checkboxOutline").toBool() && plain.grab().toImage() != with);
+			CHECK(!saved("Dialogs/checkboxOutline").toBool() && plain.grab().toImage() != with && round.grab().toImage() != roundWith);
 			outline->click();
-			CHECK(saved("Dialogs/checkboxOutline").toBool() && plain.grab().toImage() == with);
+			CHECK(saved("Dialogs/checkboxOutline").toBool() && plain.grab().toImage() == with && round.grab().toImage() == roundWith);
 		}
 		CHECK(saved("Tabs/rightClickSelects").toBool());
 

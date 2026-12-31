@@ -1085,11 +1085,24 @@ namespace
 			}
 			QProxyStyle::drawPrimitive(element, option, painter, widget);
 			// Fusion's empty box is nearly as dark as a dark window
-			if (element == PE_IndicatorCheckBox && widget && !qobject_cast<const QMenu*>(widget)
+			if ((element == PE_IndicatorCheckBox || element == PE_IndicatorRadioButton) && widget && !qobject_cast<const QMenu*>(widget)
 				&& (hasBoxOutline() || widget->window()->objectName().startsWith(QLatin1String("alexandrite"))))
 			{
 				QColor line = option->palette.color(QPalette::WindowText);
 				line.setAlphaF(option->state & State_Enabled ? 0.45f : 0.2f);
+				if (element == PE_IndicatorRadioButton)
+				{
+					// The circle that Fusion has drawn
+					const QRect r = option->rect;
+					const qreal radius = (r.width() + (r.width() + 1) % 2) / 2.0 - 1;
+					painter->save();
+					painter->setRenderHint(QPainter::Antialiasing);
+					painter->setBrush(Qt::NoBrush);
+					painter->setPen(QPen(line, 1)); // as wide as Fusion's; a thinner curve looks fainter than the squares
+					painter->drawEllipse(QPointF(r.center() + QPoint(1, 1)), radius, radius);
+					painter->restore();
+					return;
+				}
 				DevicePixels device(painter);
 				painter->setRenderHint(QPainter::Antialiasing, false);
 				painter->setBrush(Qt::NoBrush);
