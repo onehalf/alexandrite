@@ -24,6 +24,7 @@
 #include <QPushButton>
 #include <QRadioButton>
 #include <QScreen>
+#include <QScrollArea>
 #include <QScrollBar>
 #include <QSettings>
 #include <QSlider>
@@ -259,6 +260,9 @@ namespace
 			CHECK(toolbar()->iconSize() == QSize(size, size) && spin(QStringLiteral("Icon size"))->isEnabled());
 		}
 		window()->findChild<QTabWidget*>()->setCurrentIndex(1);
+		QTest::qWait(50);
+		for (QScrollArea* page : window()->findChildren<QScrollArea*>()) // opened large enough for the page that was hidden, too
+			CHECK(!page->isVisible() || page->verticalScrollBar()->maximum() == 0 || window()->height() >= window()->screen()->availableGeometry().height() - 80);
 		picture(QStringLiteral("text"));
 		CHECK(spin(QStringLiteral("Tab width"))->width() == spin(QStringLiteral("Tab text size"))->width());
 		const qreal points = tabs()->font().pointSizeF();
@@ -316,7 +320,7 @@ namespace
 			QRadioButton round(QStringLiteral("x"));
 			round.resize(80, 30);
 			const QImage with = plain.grab().toImage(), roundWith = round.grab().toImage();
-			auto* outline = box(QStringLiteral("Outline checkboxes and round buttons"));
+			auto* outline = box(QStringLiteral("Outline checkboxes and round buttons in dialogs"));
 			NEED(outline && outline->isChecked());
 			outline->click();
 			CHECK(!saved("Dialogs/checkboxOutline").toBool() && plain.grab().toImage() != with && round.grab().toImage() != roundWith);

@@ -107,6 +107,7 @@ namespace
 	constexpr int columns = 3;
 	constexpr int rowSpacing = 2;
 	constexpr int gap = 12;      // between the parts of a page
+	constexpr int groupGap = 24; // above a heading on the second page: clearly more than between two rows
 	constexpr int indent = 22;   // what belongs to a heading
 
 	QFont bold(QFont font)
@@ -209,12 +210,22 @@ SettingsWindow::SettingsWindow(QWidget* parent) : QDialog(parent), _before(value
 void SettingsWindow::fit()
 {
 	const QWidget* on = parentWidget() ? parentWidget() : this;
+	// Layouts remember sizes from before the list was filled in and the fonts were set. Not updateGeometry():
+	// that does nothing on the page that has not been shown yet.
 	const QList<QWidget*> inside = findChildren<QWidget*>();
 	for (QWidget* widget : inside)
-		widget->updateGeometry(); // layouts remember sizes from before the list was filled in
+	{
+		widget->ensurePolished();
+		widget->updateGeometry();
+	}
+	const QList<QLayout*> layouts = findChildren<QLayout*>();
+	for (QLayout* layout : layouts)
+		layout->invalidate();
 	// One column of number boxes
-	const int width = qMax(_sizes[tabWidthKey].box->sizeHint().width(), _sizes[tabFontKey].box->sizeHint().width());
-	for (const char* key : { tabWidthKey, tabFontKey })
+	int width = 0;
+	for (const char* key : { tabWidthKey, tabFontKey, menuFontKey, wheelKey })
+		width = qMax(width, _sizes[key].box->sizeHint().width());
+	for (const char* key : { tabWidthKey, tabFontKey, menuFontKey, wheelKey })
 		_sizes[key].box->setMinimumWidth(width);
 	// The slider and the search field start at the same place
 	const int labels = qMax(_iconLabel->sizeHint().width(), _addLabel->sizeHint().width());
@@ -368,7 +379,7 @@ QWidget* SettingsWindow::textPage()
 	{
 		auto* label = new QLabel(text);
 		label->setFont(bold(font()));
-		label->setContentsMargins(0, form->rowCount() > 0 ? gap : 0, 0, 0);
+		label->setContentsMargins(0, form->rowCount() > 0 ? groupGap - form->verticalSpacing() : 0, 0, 0);
 		form->addRow(label);
 	};
 	// What belongs to a heading is indented
@@ -456,7 +467,7 @@ QWidget* SettingsWindow::textPage()
 	row(QStringLiteral("\uFF0B \u25BC \u2715 buttons"), rowButtons);
 	indented()->addWidget(option(QStringLiteral("Right-clicking a tab also switches to it"), rightClickKey, false));
 
-	heading(QStringLiteral("Menus"));
+	heading(QStringLiteral("Menus, mouse wheel and dialogs"));
 	auto* menuFont = new QSpinBox;
 	menuFont->setRange(Sizes::minMenuFont - 1, Sizes::maxMenuFont);
 	menuFont->setAccessibleName(QStringLiteral("Menu text size"));
@@ -465,10 +476,9 @@ QWidget* SettingsWindow::textPage()
 	menuFont->setKeyboardTracking(false);
 	connect(menuFont, &QSpinBox::valueChanged, this, [this](int value) { sizeChanged(menuFontKey, value < Sizes::minMenuFont ? 0 : value); });
 	_sizes.insert(menuFontKey, { nullptr, menuFont });
-	row(QStringLiteral("Text size"), menuFont);
+	row(QStringLiteral("Menu text size"), menuFont);
 	menuFont->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
 
-	heading(QStringLiteral("Scrolling"));
 	auto* wheel = new QSpinBox;
 	wheel->setRange(Sizes::minWheel - 1, Sizes::maxWheel);
 	wheel->setAccessibleName(QStringLiteral("Lines per wheel step"));
@@ -480,8 +490,7 @@ QWidget* SettingsWindow::textPage()
 	row(QStringLiteral("Lines per wheel step"), wheel);
 	wheel->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
 
-	heading(QStringLiteral("Dialogs"));
-	QCheckBox* outline = option(QStringLiteral("Outline checkboxes and round buttons"), boxOutlineKey, true);
+	QCheckBox* outline = option(QStringLiteral("Outline checkboxes and round buttons in dialogs"), boxOutlineKey, true);
 	outline->setToolTip(QStringLiteral("In Preferences, Find and the other dialogs of Notepad++.\nWithout it, empty ones are hard to see on a dark window."));
 	indented()->addWidget(outline);
 
