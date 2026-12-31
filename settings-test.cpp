@@ -263,11 +263,12 @@ namespace
 		for (QSpinBox* found : window()->findChildren<QSpinBox*>())
 			if (!found->specialValueText().isEmpty()) menuFont = found;
 		NEED(menuFont);
-		const int menuPoints = QApplication::font("QMenu").pointSize();
+		const auto menuBarPoints = []() { return nppMainWindow()->findChild<QMenuBar*>()->font().pointSize(); };
+		CHECK(menuFont->value() == 13 && QApplication::font("QMenu").pointSize() == 13 && menuBarPoints() == 13); // from the start, see test-settings
 		menuFont->setValue(17);
-		CHECK(QApplication::font("QMenu").pointSize() == 17 && nppMainWindow()->findChild<QMenuBar*>()->font().pointSize() == 17);
+		CHECK(QApplication::font("QMenu").pointSize() == 17 && menuBarPoints() == 17);
 		menuFont->setValue(menuFont->minimum());
-		CHECK(QApplication::font("QMenu").pointSize() == menuPoints);
+		CHECK(QApplication::font("QMenu").pointSize() == QApplication::font().pointSize());
 		box(QStringLiteral("Right-clicking a tab also switches to it"))->click();
 		CHECK(saved("Tabs/rightClickSelects").toBool());
 

@@ -561,15 +561,12 @@ namespace
 		return window ? window->findChild<QToolBar*>(QStringLiteral("mainToolBar")) : nullptr;
 	}
 
-	// Menus and the menu bar have no font setting in Notepad++
+	// Menus and the menu bar have no font setting in Notepad++. Qt forgets these fonts whenever a style is set, which
+	// Notepad++ does once more while it starts, so what counts is the font in use and not what was applied before.
 	void applyMenuFont()
 	{
 		static QHash<QByteArray, QFont> originals;
-		static int applied = 0;
 		const int size = sizes().menuFont;
-		if (size == applied)
-			return;
-		applied = size;
 		for (const char* name : { "QMenuBar", "QMenu" })
 		{
 			if (!originals.contains(name))
@@ -577,7 +574,8 @@ namespace
 			QFont font = originals.value(name);
 			if (size > 0)
 				font.setPointSize(size);
-			QApplication::setFont(font, name);
+			if (QApplication::font(name) != font)
+				QApplication::setFont(font, name);
 		}
 	}
 
