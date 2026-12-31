@@ -40,6 +40,7 @@ private:
 	void load();           // what the settings say, into the controls
 	void loadButtons();    // the list of the toolbar buttons
 	void loadCommands();   // what the search offers
+	void showSearchNote(); // why the search offers nothing
 	void addFound(const QModelIndex& index);
 	void sizeChanged(const char* key, int value);
 	void updateFooter();
@@ -58,6 +59,9 @@ private:
 	QWidget* _buttonArea = nullptr;
 	QGridLayout* _buttonGrid = nullptr;
 	QLineEdit* _search = nullptr;
+	QLabel* _searchNote = nullptr;
+	QLabel* _iconLabel = nullptr;
+	QLabel* _addLabel = nullptr;
 	QLabel* _smallIcons = nullptr;
 	QLabel* _tabPoints = nullptr;
 	QPushButton* _modified = nullptr;

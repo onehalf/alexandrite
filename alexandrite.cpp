@@ -45,6 +45,7 @@
 #include <QTimer>
 #include <QToolBar>
 #include <QToolButton>
+#include <QToolTip>
 
 #include <algorithm>
 #include <cmath>
@@ -608,6 +609,14 @@ namespace
 		}
 	}
 
+	// Qt leaves tooltips at 9 points, whatever the size of the dialogs. It forgets this font too.
+	void applyTipFont()
+	{
+		const QFont font = dialogFont(QApplication::font());
+		if (QToolTip::font() != font)
+			QToolTip::setFont(font);
+	}
+
 	void applyTabFont(QTabBar* bar)
 	{
 		const QFont font = tabFont(QApplication::font(bar), sizes().tabFontPercent); // not the bar's, which Notepad++ changes for "Reduce"
@@ -864,6 +873,7 @@ namespace
 		{
 			QProxyStyle::polish(app);
 			applyMenuFont();
+			applyTipFont();
 		}
 
 		void polish(QWidget* widget) override
@@ -1069,7 +1079,7 @@ namespace
 			}
 			QProxyStyle::drawPrimitive(element, option, painter, widget);
 			// Fusion's empty box is nearly as dark as a dark window
-			if (element == PE_IndicatorCheckBox && widget && widget->window()->objectName() == QLatin1String("alexandriteSettings"))
+			if (element == PE_IndicatorCheckBox && widget && widget->window()->objectName().startsWith(QLatin1String("alexandrite")))
 			{
 				QColor line = option->palette.color(QPalette::WindowText);
 				line.setAlphaF(option->state & State_Enabled ? 0.45f : 0.2f);
@@ -1112,6 +1122,7 @@ namespace
 
 		static void drawRowButton(QPainter* painter, const QRect& rect, char16_t sign, bool isOver)
 		{
+			const QRect closeButton(QPoint(rect.center().x() + 1 - closeSize / 2, rect.center().y() + 1 - closeSize / 2), QSize(closeSize, closeSize));
 			{
 				DevicePixels device(painter);
 				const QRect r = device.map(rect);
@@ -1119,10 +1130,10 @@ namespace
 				painter->fillRect(textEdge(r, false), colours().borderActive);
 				const QColor colour = isOver ? colours().arrowOver : colours().x;
 				const int half = qRound(4 * device.scale());
-				const QPoint c = r.center();
+				const QPoint c = closeSquare(device, closeButton).center(); // on one line with the X
 				if (sign == RowButtons::newSign)
 				{
-					const int line = qMax(1, static_cast<int>(1.5 * device.scale()));
+					const int line = qRound(1.5 * device.scale()); // as heavy as the slanted lines of the X
 					const int length = 2 * half + line % 2;
 					const auto from = [](int centre, int size) { return centre - size / 2; };
 					painter->fillRect(from(c.x(), length), from(c.y(), line), length, line, colour);
@@ -1133,14 +1144,14 @@ namespace
 					painter->setRenderHint(QPainter::Antialiasing);
 					painter->setPen(Qt::NoPen);
 					painter->setBrush(colour);
-					const QPointF middle = QRectF(r).center();
+					const QPointF middle = QPointF(c) + QPointF(0.5, 0.5);
 					painter->drawPolygon(QPolygonF({ middle + QPointF(-half, -half / 2.0), middle + QPointF(half, -half / 2.0), middle + QPointF(0, half / 2.0) }));
 				}
 			}
 			if (sign == RowButtons::closeSign) // the same as on a tab
 			{
 				QStyleOption close;
-				close.rect = QRect(QPoint(rect.center().x() + 1 - closeSize / 2, rect.center().y() + 1 - closeSize / 2), QSize(closeSize, closeSize));
+				close.rect = closeButton;
 				close.state = isOver ? State_Enabled | State_Raised : State_Enabled;
 				drawClose(&close, painter);
 			}
@@ -1313,16 +1324,21 @@ namespace
 				drawSquare(painter, tab->rect, labelLeft, !isColumn(bar) && tabColour(bar, tab->tabIndex).isValid(), backOf(tab->state & State_Selected, isLit(tab, bar)));
 		}
 
+		// CudaText rounds its sizes down. The button can be a pixel larger, and not square, at a scale of 1.25.
+		static int roundedDown(const DevicePixels& device, int size) { return static_cast<int>(size * device.scale() + 0.001); }
+		static QRect closeSquare(const DevicePixels& device, const QRect& rect)
+		{
+			const QRect button = device.map(rect);
+			const int size = qMin(roundedDown(device, closeSize), qMin(button.width(), button.height()));
+			return QRect(button.left(), button.bottom() + 1 - size, size, size);
+		}
+
 		static void drawClose(const QStyleOption* option, QPainter* painter)
 		{
 			// The same size, X and colours in every state, as in CudaText: only the square appears under the mouse
 			const bool isOver = option->state & (State_Raised | State_Sunken);
 			DevicePixels device(painter);
-			// CudaText rounds its sizes down. The button can be a pixel larger, and not square, at a scale of 1.25.
-			const auto scaled = [&device](int size) { return static_cast<int>(size * device.scale() + 0.001); };
-			const QRect button = device.map(option->rect);
-			const int size = qMin(scaled(closeSize), qMin(button.width(), button.height()));
-			const QRect r(button.left(), button.bottom() + 1 - size, size, size);
+			const QRect r = closeSquare(device, option->rect);
 			if (isOver)
 			{
 				painter->fillRect(r, cXBorderOver);
@@ -1330,8 +1346,8 @@ namespace
 			}
 
 			// CanvasPaintXMark in atcanvasprimitives.pas
-			const int inset = scaled(closeInset);
-			const int line = qMax(1, scaled(1));
+			const int inset = roundedDown(device, closeInset);
+			const int line = qMax(1, roundedDown(device, 1));
 			const int x1 = r.left() + inset, x2 = r.right() - inset;
 			const int y1 = r.top() + inset, y2 = r.bottom() - inset;
 			const QColor mark = isOver ? cXMarkOver : colours().x;

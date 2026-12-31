@@ -16,6 +16,7 @@
 #include <QCompleter>
 #include <QContextMenuEvent>
 #include <QDialog>
+#include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
 #include <QMenuBar>
@@ -178,6 +179,16 @@ namespace
 		for (QLineEdit* line : window()->findChildren<QLineEdit*>())
 			if (line->completer()) search = line;
 		search->setFocus();
+		const auto* note = window()->findChild<QLabel*>(QStringLiteral("searchNote"));
+		NEED(note);
+		CHECK(!note->isVisible());
+		QTest::keyClicks(search, QStringLiteral("zzzz"));
+		CHECK(note->isVisible() && note->text().startsWith(QStringLiteral("No command")));
+		search->clear();
+		search->setText(QStringLiteral("word wr"));
+		CHECK(note->isVisible() && note->text().startsWith(QStringLiteral("Already")));
+		search->clear();
+		CHECK(!note->isVisible());
 		QTest::keyClicks(search, QStringLiteral("trim trail"));
 		QTest::qWait(100);
 		picture(QStringLiteral("search"));

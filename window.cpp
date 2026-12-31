@@ -29,6 +29,8 @@
 #include <QTimer>
 #include <QVBoxLayout>
 
+#include <algorithm>
+
 namespace
 {
 	constexpr char iconsKey[] = "Sizes/toolbarIcons";
@@ -52,8 +54,16 @@ namespace
 	class ListArea final : public QScrollArea
 	{
 	public:
-		QSize sizeHint() const override { return widget() ? widget()->sizeHint() : QScrollArea::sizeHint(); }
-		QSize minimumSizeHint() const override { return { sizeHint().width() + verticalScrollBar()->sizeHint().width(), 160 }; }
+		explicit ListArea(QWidget* content)
+		{
+			setFrameShape(QFrame::NoFrame);
+			setWidgetResizable(true);
+			setWidget(content);
+			viewport()->setAutoFillBackground(false);
+			content->setAutoFillBackground(false);
+		}
+		QSize sizeHint() const override { return widget()->sizeHint() + QSize(verticalScrollBar()->sizeHint().width(), 0); }
+		QSize minimumSizeHint() const override { return sizeHint().boundedTo(QSize(320, 160)); }
 	};
 
 	// Two tabs of unsaved files, without and with a colour, because perhaps none is open
@@ -155,9 +165,10 @@ SettingsWindow::SettingsWindow(QWidget* parent) : QDialog(parent), _before(value
 
 	auto* pages = new QTabWidget;
 	pages->addTab(toolbarPage(), QStringLiteral("Toolbar"));
-	pages->addTab(textPage(), QStringLiteral("Tabs, Menus and Previews"));
+	pages->addTab(new ListArea(textPage()), QStringLiteral("Tabs, Menus and Previews"));
 
 	_defaults = new QPushButton(QStringLiteral("Restore Defaults"));
+	_defaults->setToolTip(QStringLiteral("For everything in this window, the toolbar buttons too. Undo Changes brings your choices back."));
 	_undo = new QPushButton(QStringLiteral("Undo Changes"));
 	_undo->setToolTip(QStringLiteral("Back to how everything was when this window was opened"));
 	auto* close = new QPushButton(QStringLiteral("Close"));
@@ -204,6 +215,10 @@ void SettingsWindow::fit()
 	const int width = qMax(_sizes[tabWidthKey].box->sizeHint().width(), _sizes[tabFontKey].box->sizeHint().width());
 	for (const char* key : { tabWidthKey, tabFontKey })
 		_sizes[key].box->setMinimumWidth(width);
+	// The slider and the search field start at the same place
+	const int labels = qMax(_iconLabel->sizeHint().width(), _addLabel->sizeHint().width());
+	_iconLabel->setMinimumWidth(labels);
+	_addLabel->setMinimumWidth(labels);
 	const QSize room = on->screen()->availableGeometry().size() - QSize(40, 80);
 	resize(sizeHint().boundedTo(room).expandedTo(size()));
 }
@@ -279,7 +294,8 @@ QWidget* SettingsWindow::toolbarPage()
 	layout->setSpacing(gap);
 
 	auto* sizeLine = new QHBoxLayout;
-	sizeLine->addWidget(new QLabel(QStringLiteral("Icon size")));
+	_iconLabel = new QLabel(QStringLiteral("Icon size"));
+	sizeLine->addWidget(_iconLabel);
 	sizeLine->addSpacing(gap);
 	sizeLine->addWidget(sizeRow(iconsKey, Sizes::minIcons, Sizes::maxIcons, QStringLiteral(" px"), QStringLiteral("Icon size")), 1);
 	layout->addLayout(sizeLine);
@@ -292,31 +308,38 @@ QWidget* SettingsWindow::toolbarPage()
 	_buttonGrid = new QGridLayout(_buttonArea);
 	_buttonGrid->setContentsMargins(0, 0, 0, 0);
 	_buttonGrid->setHorizontalSpacing(24);
-	auto* scroll = new ListArea;
-	scroll->setFrameShape(QFrame::NoFrame);
-	scroll->setWidgetResizable(true);
-	scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-	scroll->setWidget(_buttonArea);
-	scroll->viewport()->setAutoFillBackground(false);
-	_buttonArea->setAutoFillBackground(false);
-	layout->addWidget(scroll, 1);
+	layout->addWidget(new ListArea(_buttonArea), 1);
 
 	auto* addLine = new QHBoxLayout;
 	_search = new QLineEdit;
 	_search->setPlaceholderText(QStringLiteral("Type part of a menu command, macro or Run entry"));
 	_search->setClearButtonEnabled(true);
-	auto* addLabel = new QLabel(QStringLiteral("&Add a button"));
-	addLabel->setBuddy(_search);
-	addLine->addWidget(addLabel);
+	_addLabel = new QLabel(QStringLiteral("&Add a button"));
+	_addLabel->setBuddy(_search);
+	addLine->addWidget(_addLabel);
 	addLine->addSpacing(gap);
 	addLine->addWidget(_search, 1);
 	layout->addLayout(addLine);
+
+	// In the field, so that nothing moves when it appears
+	_searchNote = new QLabel;
+	_searchNote->setObjectName(QStringLiteral("searchNote"));
+	_searchNote->setAttribute(Qt::WA_TransparentForMouseEvents);
+	_searchNote->setForegroundRole(QPalette::WindowText); // in a field it would be the colour of typed text
+	_searchNote->hide();
+	auto* inField = new QHBoxLayout(_search);
+	inField->setContentsMargins(0, 0, 2 * gap + 4, 0); // left of the button that clears the field
+	inField->addStretch();
+	inField->addWidget(_searchNote);
+	connect(_search, &QLineEdit::textChanged, this, &SettingsWindow::showSearchNote);
 
 	auto* completer = new QCompleter(new QStandardItemModel(_search), _search);
 	completer->setFilterMode(Qt::MatchContains);
 	completer->setCaseSensitivity(Qt::CaseInsensitive);
 	completer->setMaxVisibleItems(12);
 	completer->popup()->setFont(font());
+	if (auto* list = qobject_cast<QFrame*>(completer->popup())) // it lies on a window of nearly its own colour
+		list->setFrameStyle(QFrame::Box | QFrame::Plain);
 	_search->setCompleter(completer);
 	connect(completer, qOverload<const QModelIndex&>(&QCompleter::activated), this, &SettingsWindow::addFound);
 	connect(_search, &QLineEdit::returnPressed, this, [this, completer]()
@@ -345,12 +368,27 @@ QWidget* SettingsWindow::textPage()
 		label->setContentsMargins(0, form->rowCount() > 0 ? gap : 0, 0, 0);
 		form->addRow(label);
 	};
+	// What belongs to a heading is indented
+	const auto row = [&](const QString& text, auto* field)
+	{
+		auto* label = new QLabel(text);
+		label->setContentsMargins(indent, 0, 0, 0);
+		form->addRow(label, field);
+	};
+	const auto indented = [&]()
+	{
+		auto* rows = new QVBoxLayout;
+		rows->setContentsMargins(indent, 0, 0, 0);
+		rows->setSpacing(rowSpacing);
+		form->addRow(rows);
+		return rows;
+	};
 
 	heading(QStringLiteral("Document tabs"));
-	form->addRow(QStringLiteral("Width"), sizeRow(tabWidthKey, Sizes::minTabWidth, Sizes::maxTabWidth, QStringLiteral(" px"), QStringLiteral("Tab width")));
+	row(QStringLiteral("Width"), sizeRow(tabWidthKey, Sizes::minTabWidth, Sizes::maxTabWidth, QStringLiteral(" px"), QStringLiteral("Tab width")));
 	_tabPoints = new QLabel;
 	_tabPoints->setToolTip(QStringLiteral("In percent of Settings > Preferences > General > Dialog Font"));
-	form->addRow(QStringLiteral("Text size"), sizeRow(tabFontKey, Sizes::minTabFont, Sizes::maxTabFont, QStringLiteral(" %"), QStringLiteral("Tab text size"), _tabPoints));
+	row(QStringLiteral("Text size"), sizeRow(tabFontKey, Sizes::minTabFont, Sizes::maxTabFont, QStringLiteral(" %"), QStringLiteral("Tab text size"), _tabPoints));
 	_modified = new QPushButton;
 	_modified->setObjectName(QStringLiteral("modifiedColour"));
 	_modified->setAccessibleName(QStringLiteral("Color of the square of unsaved files"));
@@ -386,10 +424,10 @@ QWidget* SettingsWindow::textPage()
 	unsaved->addWidget(_modified);
 	unsaved->addWidget(_place);
 	unsaved->addStretch();
-	form->addRow(QStringLiteral("Unsaved files"), unsaved);
+	row(QStringLiteral("Unsaved files"), unsaved);
 	_sample = new SampleTabs;
 	_sample->setObjectName(QStringLiteral("sampleTabs"));
-	form->addRow(QString(), _sample);
+	row(QString(), _sample);
 	_rowButtons = new QComboBox;
 	_rowButtons->setObjectName(QStringLiteral("rowButtonsPlace"));
 	_rowButtons->setAccessibleName(QStringLiteral("Place of the New, Open documents and Close buttons"));
@@ -410,23 +448,23 @@ QWidget* SettingsWindow::textPage()
 	rowButtons->addWidget(_rowButtons);
 	rowButtons->addWidget(_rowButtonsNote);
 	rowButtons->addStretch();
-	form->addRow(QStringLiteral("\uFF0B \u25BC \u2715 buttons"), rowButtons);
-	form->addRow(option(QStringLiteral("Right-clicking a tab also switches to it"), rightClickKey, false));
+	row(QStringLiteral("\uFF0B \u25BC \u2715 buttons"), rowButtons);
+	indented()->addWidget(option(QStringLiteral("Right-clicking a tab also switches to it"), rightClickKey, false));
 
 	heading(QStringLiteral("Menus"));
 	auto* menuFont = new QSpinBox;
 	menuFont->setRange(Sizes::minMenuFont - 1, Sizes::maxMenuFont);
+	menuFont->setAccessibleName(QStringLiteral("Menu text size"));
 	menuFont->setSpecialValueText(QStringLiteral("Default"));
 	menuFont->setSuffix(QStringLiteral(" pt"));
 	menuFont->setKeyboardTracking(false);
 	connect(menuFont, &QSpinBox::valueChanged, this, [this](int value) { sizeChanged(menuFontKey, value < Sizes::minMenuFont ? 0 : value); });
 	_sizes.insert(menuFontKey, { nullptr, menuFont });
-	form->addRow(QStringLiteral("Text size"), menuFont);
+	row(QStringLiteral("Text size"), menuFont);
 	menuFont->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
 
 	heading(QStringLiteral("Style Configurator"));
-	auto* previews = new QVBoxLayout; // as close together as the buttons on the first page
-	previews->setSpacing(rowSpacing);
+	QVBoxLayout* previews = indented(); // as close together as the buttons on the first page
 	previews->addWidget(option(QStringLiteral("Preview fonts while pointing at the font list"), fontPreviewKey, true, "fontPreviewCheck"));
 	previews->addWidget(option(QStringLiteral("List monospaced fonts only"), monospacedKey, true, "monospacedCheck"));
 	if (hasThemeTools())
@@ -434,7 +472,6 @@ QWidget* SettingsWindow::textPage()
 		previews->addWidget(option(QStringLiteral("Preview themes while pointing at the theme list"), themePreviewKey, true, "themePreviewCheck"));
 		previews->addWidget(option(QStringLiteral("Keep my font size when the theme changes"), keepSizeKey, true, "keepFontSizeCheck"));
 	}
-	form->addRow(previews);
 	return page;
 }
 
@@ -463,13 +500,18 @@ void SettingsWindow::load()
 	showModified();
 	showRowButtons();
 
-	// Qt's own is hard to read on a dark background. Again at each load, as the theme can have changed.
-	QPalette palette = _search->palette();
-	QColor hint = palette.color(QPalette::Text);
-	hint.setAlphaF(0.7f);
-	palette = QPalette();
-	palette.setColor(QPalette::PlaceholderText, hint);
-	_search->setPalette(palette);
+	// Again at each load, as the theme can have changed
+	showHintClearly(_search);
+	const auto mixed = [this](QPalette::ColorRole back, float part)
+	{
+		const QColor a = _search->palette().color(back), b = _search->palette().color(QPalette::Text);
+		return QColor::fromRgbF(a.redF() + (b.redF() - a.redF()) * part, a.greenF() + (b.greenF() - a.greenF()) * part, a.blueF() + (b.blueF() - a.blueF()) * part);
+	};
+	QPalette note, edge;
+	note.setColor(QPalette::WindowText, mixed(QPalette::Base, 0.7f));
+	_searchNote->setPalette(note);
+	edge.setColor(QPalette::WindowText, mixed(QPalette::Window, 0.45f)); // like the checkboxes
+	_search->completer()->popup()->setPalette(edge);
 
 	const bool isLarge = hasLargeIcons();
 	_smallIcons->setVisible(!isLarge);
@@ -618,6 +660,26 @@ void SettingsWindow::loadCommands()
 		item->setData(command.key, Qt::UserRole);
 		model->appendRow(item);
 	}
+	showSearchNote();
+}
+
+void SettingsWindow::showSearchNote()
+{
+	const QString text = _search->text();
+	const auto* model = static_cast<QStandardItemModel*>(_search->completer()->model());
+	QString note;
+	if (!text.isEmpty() && model->findItems(text, Qt::MatchContains).isEmpty())
+	{
+		const bool isListed = std::any_of(_buttonBoxes.cbegin(), _buttonBoxes.cend(), [&](const QCheckBox* box)
+		{
+			QString name = box->text();
+			return name.replace(QStringLiteral("&&"), QStringLiteral("&")).contains(text, Qt::CaseInsensitive);
+		});
+		note = isListed ? QStringLiteral("Already in the list above") : QStringLiteral("No command with this text");
+	}
+	_searchNote->setText(note);
+	_searchNote->setVisible(!note.isEmpty());
+	_search->setTextMargins(0, 0, note.isEmpty() ? 0 : _searchNote->sizeHint().width() + gap, 0); // long text ends before it
 }
 
 void SettingsWindow::addFound(const QModelIndex& index)

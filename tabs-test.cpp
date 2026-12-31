@@ -203,6 +203,14 @@ namespace
 		// Cancelled; and all options
 		pick(name, [] { button(QStringLiteral("Cancel"))->click(); });
 		CHECK(id() == 0x1ff0000);
+		pick(name, []() // a mark does not move the window
+		{
+			const QPoint place = picker()->pos();
+			picker()->findChildren<QCheckBox*>()[0]->setChecked(true);
+			QTest::qWait(30);
+			CHECK(picker()->pos() == place);
+			button(QStringLiteral("Cancel"))->click();
+		});
 		pick(name, [&]()
 		{
 			button(QStringLiteral("&>>"))->click();

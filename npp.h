@@ -6,7 +6,9 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFont>
+#include <QLineEdit>
 #include <QPainter>
+#include <QPalette>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QString>
@@ -62,6 +64,17 @@ inline void setOption(const char* key, const QVariant& value)
 		settings.setValue(QLatin1String(key), value);
 	else
 		settings.remove(QLatin1String(key));
+}
+
+// Qt's own hint in an empty field is hard to read on a dark background. Again after a change of theme.
+inline void showHintClearly(QLineEdit* field)
+{
+	field->setPalette(QPalette());
+	QPalette palette;
+	QColor hint = field->palette().color(QPalette::Text);
+	hint.setAlphaF(0.7f);
+	palette.setColor(QPalette::PlaceholderText, hint);
+	field->setPalette(palette);
 }
 
 // The sizes, from alexandrite.ini or else from an environment variable of the launcher

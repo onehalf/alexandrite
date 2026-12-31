@@ -18,7 +18,6 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
-#include <QMessageBox>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPointer>
@@ -287,18 +286,20 @@ namespace
 			_newSwatch = swatch(QStringLiteral("New color"), QStringLiteral("newColour"));
 
 			_palettes = new QComboBox(this);
+			_palettes->setAccessibleName(QStringLiteral("Palette"));
 			_filter = new QLineEdit(this);
-			_filter->setToolTip(QStringLiteral("Point colors which name includes the string"));
+			_filter->setToolTip(QStringLiteral("Show only the colors with this text in their name"));
+			_filter->setPlaceholderText(QStringLiteral("Filter by name"));
+			showHintClearly(_filter);
 			_filter->setClearButtonEnabled(true);
 			_filter->setFixedWidth(150);
 			_named = new QCheckBox(QStringLiteral("M&ark named"), this);
 			_named->setToolTip(QStringLiteral("Mark named colors with \"!\""));
 			_nearby = new QCheckBox(QStringLiteral("N&earby"), this);
-			_nearby->setToolTip(QStringLiteral("Assign names to some colors, which are \"near\" named colors. Marks show distance to these near colors:\n"
-				"\"!\" if distance is very low,\n\".\" if distance is small,\n\"..\" all others"));
+			_nearby->setToolTip(QStringLiteral("Give the other colors the name of the nearest named one. The mark tells how near it is:\n"
+				"\"!\" very near\n\".\" near\n\"..\" farther away"));
 			_nearby->setEnabled(false);
 			_more = new QPushButton(this);
-			_more->setToolTip(QStringLiteral("Show/Hide advanced options"));
 			_more->setFixedWidth(45);
 			_noColour = new QPushButton(noColourText, this);
 			_cancel = new QPushButton(QStringLiteral("Cancel"), this);
@@ -346,6 +347,13 @@ namespace
 		}
 
 		int colour() const { return _result; } // an RGB value, or none
+
+	protected:
+		void showEvent(QShowEvent* event) override
+		{
+			QDialog::showEvent(event);
+			centre(); // Qt's own place is another one, and the first change would make the window jump
+		}
 
 	private:
 		bool withNearby() const { return _isAdvanced && _named->isChecked() && _nearby->isChecked(); }
@@ -396,7 +404,7 @@ namespace
 			const QStringList active = activePalettes();
 			_palettes->clear();
 			_palettes->addItems(active);
-			_palettes->addItem(QStringLiteral("Config..."));
+			_palettes->addItem(QStringLiteral("Choose palettes..."));
 			_palettes->setCurrentIndex(std::max(0, static_cast<int>(active.indexOf(selected))));
 			_shown = _palettes->currentText();
 		}
@@ -405,7 +413,8 @@ namespace
 		{
 			QDialog dialog(this);
 			dialog.setObjectName(QStringLiteral("alexandritePalettes"));
-			dialog.setWindowTitle(QStringLiteral("Select active palettes"));
+			dialog.setWindowTitle(QStringLiteral("Palettes in the list"));
+			dialog.setFont(font()); // a window does not take it from its parent
 			auto* list = new QListWidget(&dialog);
 			const QStringList active = activePalettes();
 			for (const Palette& palette : palettes())
@@ -416,6 +425,8 @@ namespace
 			}
 			list->setMinimumSize(list->sizeHintForColumn(0) + 30, list->sizeHintForRow(0) * list->count() + 10);
 			auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+			for (QAbstractButton* button : buttons->buttons())
+				button->setIcon({}); // no other button has one
 			auto* box = new QVBoxLayout(&dialog);
 			box->addWidget(list);
 			box->addWidget(buttons);
@@ -430,12 +441,12 @@ namespace
 				return names;
 			};
 			connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-			connect(buttons, &QDialogButtonBox::accepted, &dialog, [&]()
+			connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+			connect(list, &QListWidget::itemChanged, &dialog, [&]() // at least one
 			{
-				if (chosen().isEmpty())
-					QMessageBox::information(&dialog, dialog.windowTitle(), QStringLiteral("Select some palettes"));
-				else
-					dialog.accept();
+				QPushButton* ok = buttons->button(QDialogButtonBox::Ok);
+				ok->setEnabled(!chosen().isEmpty());
+				ok->setToolTip(ok->isEnabled() ? QString() : QStringLiteral("Tick at least one palette"));
 			});
 			if (dialog.exec() == QDialog::Accepted)
 				setOption(activeKey, chosen().join(QLatin1Char('|')));
@@ -452,6 +463,8 @@ namespace
 			_box->addLayout(_controls);
 			for (QWidget* widget : std::initializer_list<QWidget*>{ _palettes, _filter, _named, _nearby, _newSwatch })
 				widget->setVisible(_isAdvanced);
+			_more->setToolTip(_isAdvanced ? QStringLiteral("Fewer options") : QStringLiteral("More options: palettes, and names of colors"));
+			_more->setAccessibleName(_isAdvanced ? QStringLiteral("Fewer options") : QStringLiteral("More options"));
 			_more->setText(_isAdvanced ? QStringLiteral("&<<") : QStringLiteral("&>>"));
 			setWindowTitle(_isAdvanced ? QStringLiteral("Colors (Shift+Click to preview. Ctrl+Click to copy data)") : QStringLiteral("Colors"));
 			_controls->setColumnStretch(3, 1);
@@ -530,8 +543,9 @@ namespace
 				top += palette.greyHeight;
 			}
 			_cells->setCells(std::move(cells), QSize(width + 2, top + 2)); // the last borders
+			const QSize before = size();
 			_box->activate();
-			if (isVisible())
+			if (isVisible() && size() != before)
 				centre();
 		}
 
