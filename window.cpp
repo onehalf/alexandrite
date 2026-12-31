@@ -47,7 +47,7 @@ namespace
 	constexpr char monospacedKey[] = "FontList/monospacedOnly";
 
 	// Everything that the window can change, and so what Undo Changes and Restore Defaults are about
-	constexpr const char* allKeys[] = { iconsKey, tabFontKey, tabWidthKey, menuFontKey, hiddenKey, addedKey, gemKey, rightClickKey, modifiedColourKey, modifiedPlaceKey, rowButtonsKey,
+	constexpr const char* allKeys[] = { iconsKey, tabFontKey, tabWidthKey, menuFontKey, hiddenKey, addedKey, gemKey, rightClickKey, modifiedColourKey, modifiedPlaceKey, rowButtonsKey, boxOutlineKey,
 		themePreviewKey, keepSizeKey, fontPreviewKey, monospacedKey };
 
 	// As large as what is in it, if the screen allows
@@ -281,6 +281,8 @@ QCheckBox* SettingsWindow::option(const QString& text, const char* key, bool fal
 			setTwin(twin, isOn);
 		if (key == gemKey && ToolbarTools::instance())
 			ToolbarTools::instance()->refresh();
+		if (key == boxOutlineKey)
+			applyBoxOutline();
 		updateFooter();
 	});
 	_checks.insert(key, { box, fallback, twin });
@@ -462,6 +464,11 @@ QWidget* SettingsWindow::textPage()
 	_sizes.insert(menuFontKey, { nullptr, menuFont });
 	row(QStringLiteral("Text size"), menuFont);
 	menuFont->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+
+	heading(QStringLiteral("Dialogs"));
+	QCheckBox* outline = option(QStringLiteral("Outline the checkboxes"), boxOutlineKey, true);
+	outline->setToolTip(QStringLiteral("In Preferences, Find and the other dialogs of Notepad++.\nWithout it, empty boxes are hard to see on a dark window."));
+	indented()->addWidget(outline);
 
 	heading(QStringLiteral("Style Configurator"));
 	QVBoxLayout* previews = indented(); // as close together as the buttons on the first page
@@ -778,6 +785,7 @@ void SettingsWindow::put(const Values& values)
 	write(); // the Style Configurator has saved its own
 	applySizes();
 	applyModified();
+	applyBoxOutline();
 	applyRowButtons();
 	if (ToolbarTools::instance())
 		ToolbarTools::instance()->refresh(); // and this window follows

@@ -284,6 +284,17 @@ namespace
 		menuFont->setValue(menuFont->minimum());
 		CHECK(QApplication::font("QMenu").pointSize() == QApplication::font().pointSize());
 		box(QStringLiteral("Right-clicking a tab also switches to it"))->click();
+		{
+			QCheckBox plain(QStringLiteral("x")); // as in a dialog of Notepad++
+			plain.resize(80, 30);
+			const QImage with = plain.grab().toImage();
+			auto* outline = box(QStringLiteral("Outline the checkboxes"));
+			NEED(outline && outline->isChecked());
+			outline->click();
+			CHECK(!saved("Dialogs/checkboxOutline").toBool() && plain.grab().toImage() != with);
+			outline->click();
+			CHECK(saved("Dialogs/checkboxOutline").toBool() && plain.grab().toImage() == with);
+		}
 		CHECK(saved("Tabs/rightClickSelects").toBool());
 
 		// The colour of unsaved files, on the tab at once

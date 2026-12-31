@@ -167,6 +167,12 @@ namespace
 		return chosen;
 	}
 
+	bool& hasBoxOutline()
+	{
+		static bool isOn = option(boxOutlineKey, true).toBool();
+		return isOn;
+	}
+
 	SquarePlace readPlace()
 	{
 		const QString key = option(modifiedPlaceKey).toString();
@@ -1079,7 +1085,8 @@ namespace
 			}
 			QProxyStyle::drawPrimitive(element, option, painter, widget);
 			// Fusion's empty box is nearly as dark as a dark window
-			if (element == PE_IndicatorCheckBox && widget && widget->window()->objectName().startsWith(QLatin1String("alexandrite")))
+			if (element == PE_IndicatorCheckBox && widget && !qobject_cast<const QMenu*>(widget)
+				&& (hasBoxOutline() || widget->window()->objectName().startsWith(QLatin1String("alexandrite"))))
 			{
 				QColor line = option->palette.color(QPalette::WindowText);
 				line.setAlphaF(option->state & State_Enabled ? 0.45f : 0.2f);
@@ -1513,6 +1520,17 @@ RowButtonsState rowButtonsState()
 			return RowButtonsState::hiddenTabs;
 	}
 	return RowButtonsState::free;
+}
+
+void applyBoxOutline()
+{
+	hasBoxOutline() = option(boxOutlineKey, true).toBool();
+	const QWidgetList widgets = QApplication::allWidgets();
+	for (QWidget* widget : widgets)
+	{
+		if (widget->isVisible())
+			widget->update();
+	}
 }
 
 void applyRowButtons()
