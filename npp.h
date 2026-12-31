@@ -100,6 +100,13 @@ constexpr SquarePlaceName squarePlaces[] = {
 SquarePlace modifiedPlace();
 void applyModified();                   // reads both settings again and shows them at once
 
+// Where "+", "v" and "X" are: at the right end of the tabs, or in the menu bar as Notepad++ has them ("menu-bar")
+constexpr char rowButtonsKey[] = "Tabs/buttonsPlace";
+constexpr char inMenuBar[] = "menu-bar";
+enum class RowButtonsState { free, verticalTabs, hiddenTabs, removed }; // only when free does the setting change anything
+RowButtonsState rowButtonsState();
+void applyRowButtons();                 // reads the setting again and shows it at once
+
 // The tab of an unsaved file as the document tabs show it now, for the settings window. An invalid strip is a tab without a colour.
 QSize sampleTabSize();
 void paintSampleTab(QPainter* painter, const QRect& rect, const QString& name, const QColor& strip, bool isOver);

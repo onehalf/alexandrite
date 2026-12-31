@@ -690,23 +690,14 @@ namespace
 			if (!menuBar)
 				return;
 
-			// Preferences can have removed them
-			QList<QAction*> entries;
-			const QList<QAction*> actions = menuBar->actions();
-			for (QAction* action : actions)
-			{
-				const QString text = action->text();
-				if (text.size() == 1 && (text[0] == newSign || text[0] == listSign || text[0] == closeSign))
-					entries.append(action);
-			}
-
+			const QList<QAction*> entries = entriesOf(menuBar);
 			bool isInRow = false;
 			const QList<QTabBar*> bars = window->findChildren<QTabBar*>();
 			for (QTabBar* bar : bars)
 			{
 				if (!docBar(bar))
 					continue;
-				const bool isWanted = !entries.isEmpty() && !isColumn(bar) && !bar->isHidden();
+				const bool isWanted = isChosen() && !entries.isEmpty() && !isColumn(bar) && !bar->isHidden();
 				RowButtons* buttons = of(bar);
 				if (!buttons && isWanted)
 					buttons = addTo(bar);
@@ -716,8 +707,28 @@ namespace
 				buttons->setVisible(isWanted);
 				isInRow = isInRow || (isWanted && bar->isVisibleTo(window));
 			}
-			for (QAction* entry : std::as_const(entries))
+			for (QAction* entry : entries)
 				entry->setVisible(!isInRow);
+		}
+
+		static bool& isChosen()
+		{
+			static bool isInRow = option(rowButtonsKey).toString() != QLatin1String(inMenuBar);
+			return isInRow;
+		}
+
+		// Preferences can have removed them
+		static QList<QAction*> entriesOf(const QMenuBar* menuBar)
+		{
+			QList<QAction*> entries;
+			const QList<QAction*> actions = menuBar->actions();
+			for (QAction* action : actions)
+			{
+				const QString text = action->text();
+				if (text.size() == 1 && (text[0] == newSign || text[0] == listSign || text[0] == closeSign))
+					entries.append(action);
+			}
+			return entries;
 		}
 
 		static void syncLater()
@@ -1467,6 +1478,31 @@ void applyModified()
 		if (QTabBar* bar = nppWindow() ? barOfView(nppWindow(), view) : nullptr)
 			bar->update();
 	}
+}
+
+RowButtonsState rowButtonsState()
+{
+	const QWidget* window = nppWindow();
+	const auto* menuBar = window ? window->findChild<QMenuBar*>() : nullptr;
+	if (menuBar && RowButtons::entriesOf(menuBar).isEmpty())
+		return RowButtonsState::removed;
+	const QList<QTabBar*> bars = window ? window->findChildren<QTabBar*>() : QList<QTabBar*>();
+	for (const QTabBar* bar : bars)
+	{
+		if (!docBar(bar) || bar->objectName() == QLatin1String("subTabBar")) // the second view has the same settings, but may never have been shown
+			continue;
+		if (isColumn(bar))
+			return RowButtonsState::verticalTabs;
+		if (bar->isHidden())
+			return RowButtonsState::hiddenTabs;
+	}
+	return RowButtonsState::free;
+}
+
+void applyRowButtons()
+{
+	RowButtons::isChosen() = option(rowButtonsKey).toString() != QLatin1String(inMenuBar);
+	RowButtons::sync();
 }
 
 bool hasThemeTools() { return QFileInfo::exists(themeLibrary()); }

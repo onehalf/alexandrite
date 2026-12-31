@@ -44,6 +44,7 @@ private:
 	void sizeChanged(const char* key, int value);
 	void updateFooter();
 	void showModified();
+	void showRowButtons();
 	static Values values();
 	void put(const Values& values);
 
@@ -62,6 +63,8 @@ private:
 	QPushButton* _modified = nullptr;
 	QComboBox* _place = nullptr;
 	QWidget* _sample = nullptr;
+	QComboBox* _rowButtons = nullptr;
+	QLabel* _rowButtonsNote = nullptr;
 	QPushButton* _undo = nullptr;
 	QPushButton* _defaults = nullptr;
 	bool _isLoading = false;

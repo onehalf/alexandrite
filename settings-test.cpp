@@ -244,6 +244,7 @@ namespace
 		}
 		window()->findChild<QTabWidget*>()->setCurrentIndex(1);
 		picture(QStringLiteral("text"));
+		CHECK(spin(QStringLiteral("Tab width"))->width() == spin(QStringLiteral("Tab text size"))->width());
 		const qreal points = tabs()->font().pointSizeF();
 		spin(QStringLiteral("Tab width"))->setValue(240);
 		CHECK(tabs()->tabRect(0).width() == 240);
@@ -403,6 +404,46 @@ namespace
 		CHECK(isRed(spots[3]));
 		close->setHidden(wasHidden);
 
+		// The place of "+", "v" and "X", at once
+		auto* row = window()->findChild<QComboBox*>(QStringLiteral("rowButtonsPlace"));
+		NEED(row && row->count() == 2 && row->currentIndex() == 0 && row->isEnabled());
+		const auto isInRow = []()
+		{
+			const auto* add = tabs()->parentWidget()->findChild<QToolButton*>(QStringLiteral("rowNew"));
+			bool isInMenuBar = false;
+			for (const QAction* action : nppMainWindow()->findChild<QMenuBar*>()->actions())
+				isInMenuBar = isInMenuBar || (action->isVisible() && action->text() == QStringLiteral("\uFF0B"));
+			CHECK((add && add->isVisible()) != isInMenuBar);
+			return !isInMenuBar;
+		};
+		CHECK(isInRow());
+		row->setCurrentIndex(1);
+		CHECK(!isInRow() && saved("Tabs/buttonsPlace").toString() == QStringLiteral("menu-bar"));
+		row->setCurrentIndex(0);
+		CHECK(isInRow() && !saved("Tabs/buttonsPlace").isValid());
+		row->setCurrentIndex(1); // for Undo Changes
+		const auto reload = []() { QEvent activate(QEvent::WindowActivate); QApplication::sendEvent(window(), &activate); };
+		for (const bool isOn : { true, false }) // no choice with vertical tabs
+		{
+			status = isOn ? status | TAB_VERTICAL : status & ~TAB_VERTICAL;
+			::SendMessage(nppMainWindow(), NPPM_INTERNAL_VERTICALTABBAR, 0, 0);
+			QTest::qWait(100);
+			reload();
+			CHECK(row->isEnabled() != isOn && row->currentIndex() == 1);
+			if (isOn) picture(QStringLiteral("row-vertical"));
+		}
+
+		// Ctrl+Tab goes through the pages and leaves the document alone
+		auto* pages = window()->findChild<QTabWidget*>();
+		const int page = pages->currentIndex(), document = tabs()->currentIndex();
+		window()->activateWindow();
+		row->setFocus();
+		QTest::qWait(50);
+		QTest::keyClick(row, Qt::Key_Tab, Qt::ControlModifier);
+		QTest::qWait(50);
+		CHECK(pages->currentIndex() != page && tabs()->currentIndex() == document);
+		pages->setCurrentIndex(page);
+
 		// Undo: as it was when the window was opened, with Print hidden
 		push(QStringLiteral("Undo Changes"))->click();
 		CHECK(!button(IDM_FILE_PRINT)->isVisible() && button(IDM_MACRO_STARTRECORDINGMACRO)->isVisible());
@@ -410,6 +451,7 @@ namespace
 		CHECK(toolbar()->iconSize() == QSize(24, 24) && tabs()->tabRect(0).width() == 170 && !saved("Tabs/rightClickSelects").isValid());
 		CHECK(square() == orange && !saved("Tabs/modifiedColor").isValid() && modified->text() == QStringLiteral("Default"));
 		CHECK(place->currentIndex() == 0 && !saved("Tabs/modifiedPlace").isValid());
+		CHECK(row->currentIndex() == 0 && !saved("Tabs/buttonsPlace").isValid() && isInRow());
 		static_cast<Buffer*>(tabs()->tabData(0).value<void*>())->setDirty(false);
 		CHECK(!push(QStringLiteral("Undo Changes"))->isEnabled());
 		push(QStringLiteral("Restore Defaults"))->click();

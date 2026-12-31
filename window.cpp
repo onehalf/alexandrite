@@ -13,6 +13,7 @@
 #include <QGridLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPixmap>
 #include <QPointer>
@@ -44,7 +45,7 @@ namespace
 	constexpr char monospacedKey[] = "FontList/monospacedOnly";
 
 	// Everything that the window can change, and so what Undo Changes and Restore Defaults are about
-	constexpr const char* allKeys[] = { iconsKey, tabFontKey, tabWidthKey, menuFontKey, hiddenKey, addedKey, gemKey, rightClickKey, modifiedColourKey, modifiedPlaceKey,
+	constexpr const char* allKeys[] = { iconsKey, tabFontKey, tabWidthKey, menuFontKey, hiddenKey, addedKey, gemKey, rightClickKey, modifiedColourKey, modifiedPlaceKey, rowButtonsKey,
 		themePreviewKey, keepSizeKey, fontPreviewKey, monospacedKey };
 
 	// As large as what is in it, if the screen allows
@@ -199,6 +200,10 @@ void SettingsWindow::fit()
 	const QList<QWidget*> inside = findChildren<QWidget*>();
 	for (QWidget* widget : inside)
 		widget->updateGeometry(); // layouts remember sizes from before the list was filled in
+	// One column of number boxes
+	const int width = qMax(_sizes[tabWidthKey].box->sizeHint().width(), _sizes[tabFontKey].box->sizeHint().width());
+	for (const char* key : { tabWidthKey, tabFontKey })
+		_sizes[key].box->setMinimumWidth(width);
 	const QSize room = on->screen()->availableGeometry().size() - QSize(40, 80);
 	resize(sizeHint().boundedTo(room).expandedTo(size()));
 }
@@ -385,6 +390,27 @@ QWidget* SettingsWindow::textPage()
 	_sample = new SampleTabs;
 	_sample->setObjectName(QStringLiteral("sampleTabs"));
 	form->addRow(QString(), _sample);
+	_rowButtons = new QComboBox;
+	_rowButtons->setObjectName(QStringLiteral("rowButtonsPlace"));
+	_rowButtons->setAccessibleName(QStringLiteral("Place of the New, Open documents and Close buttons"));
+	_rowButtons->setToolTip(QStringLiteral("New file, list of open documents, and close.\nNext to the tabs, each of two views has its own."));
+	_rowButtons->addItem(QStringLiteral("Right of the tabs"));
+	_rowButtons->addItem(QStringLiteral("Menu bar"), QLatin1String(inMenuBar));
+	connect(_rowButtons, &QComboBox::currentIndexChanged, this, [this](int index)
+	{
+		if (_isLoading)
+			return;
+		setOption(rowButtonsKey, _rowButtons->itemData(index)); // the first has none, as it is the default
+		applyRowButtons();
+		updateFooter();
+	});
+	_rowButtonsNote = new QLabel;
+	auto* rowButtons = new QHBoxLayout;
+	rowButtons->setSpacing(gap / 2);
+	rowButtons->addWidget(_rowButtons);
+	rowButtons->addWidget(_rowButtonsNote);
+	rowButtons->addStretch();
+	form->addRow(QStringLiteral("\uFF0B \u25BC \u2715 buttons"), rowButtons);
 	form->addRow(option(QStringLiteral("Right-clicking a tab also switches to it"), rightClickKey, false));
 
 	heading(QStringLiteral("Menus"));
@@ -399,13 +425,16 @@ QWidget* SettingsWindow::textPage()
 	menuFont->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
 
 	heading(QStringLiteral("Style Configurator"));
-	form->addRow(option(QStringLiteral("Preview fonts while pointing at the font list"), fontPreviewKey, true, "fontPreviewCheck"));
-	form->addRow(option(QStringLiteral("List monospaced fonts only"), monospacedKey, true, "monospacedCheck"));
+	auto* previews = new QVBoxLayout; // as close together as the buttons on the first page
+	previews->setSpacing(rowSpacing);
+	previews->addWidget(option(QStringLiteral("Preview fonts while pointing at the font list"), fontPreviewKey, true, "fontPreviewCheck"));
+	previews->addWidget(option(QStringLiteral("List monospaced fonts only"), monospacedKey, true, "monospacedCheck"));
 	if (hasThemeTools())
 	{
-		form->addRow(option(QStringLiteral("Preview themes while pointing at the theme list"), themePreviewKey, true, "themePreviewCheck"));
-		form->addRow(option(QStringLiteral("Keep my font size when the theme changes"), keepSizeKey, true, "keepFontSizeCheck"));
+		previews->addWidget(option(QStringLiteral("Preview themes while pointing at the theme list"), themePreviewKey, true, "themePreviewCheck"));
+		previews->addWidget(option(QStringLiteral("Keep my font size when the theme changes"), keepSizeKey, true, "keepFontSizeCheck"));
 	}
+	form->addRow(previews);
 	return page;
 }
 
@@ -432,6 +461,15 @@ void SettingsWindow::load()
 		check->box->setChecked(::option(check.key().constData(), check->fallback).toBool());
 
 	showModified();
+	showRowButtons();
+
+	// Qt's own is hard to read on a dark background. Again at each load, as the theme can have changed.
+	QPalette palette = _search->palette();
+	QColor hint = palette.color(QPalette::Text);
+	hint.setAlphaF(0.7f);
+	palette = QPalette();
+	palette.setColor(QPalette::PlaceholderText, hint);
+	_search->setPalette(palette);
 
 	const bool isLarge = hasLargeIcons();
 	_smallIcons->setVisible(!isLarge);
@@ -607,8 +645,11 @@ void SettingsWindow::sizeChanged(const char* key, int value)
 
 void SettingsWindow::showModified()
 {
-	QPixmap swatch(_modified->iconSize());
-	swatch.fill(modifiedColour());
+	const int side = _modified->style()->pixelMetric(QStyle::PM_ButtonIconSize);
+	QPixmap swatch(side + 4, side); // with room before the text
+	swatch.fill(Qt::transparent);
+	QPainter(&swatch).fillRect(0, 0, side, side, modifiedColour());
+	_modified->setIconSize(swatch.size());
 	_modified->setIcon(swatch);
 	_modified->setText(::option(modifiedColourKey).isValid() ? modifiedColour().name().toUpper() : QStringLiteral("Default"));
 	for (int i = 0; i < _place->count(); ++i)
@@ -616,6 +657,22 @@ void SettingsWindow::showModified()
 		if (squarePlaces[i].place == modifiedPlace())
 			_place->setCurrentIndex(i);
 	}
+}
+
+void SettingsWindow::showRowButtons()
+{
+	_rowButtons->setCurrentIndex(qMax(0, _rowButtons->findData(::option(rowButtonsKey))));
+	QString note;
+	switch (rowButtonsState())
+	{
+		case RowButtonsState::free: break;
+		case RowButtonsState::verticalTabs: note = QStringLiteral("In the menu bar while the tabs are vertical"); break;
+		case RowButtonsState::hiddenTabs: note = QStringLiteral("In the menu bar while the tabs are hidden"); break;
+		case RowButtonsState::removed: note = QStringLiteral("Hidden in Settings > Preferences > General"); break;
+	}
+	_rowButtons->setEnabled(note.isEmpty());
+	_rowButtonsNote->setText(note);
+	_rowButtonsNote->setVisible(!note.isEmpty());
 }
 
 void SettingsWindow::updateFooter()
@@ -659,6 +716,7 @@ void SettingsWindow::put(const Values& values)
 	write(); // the Style Configurator has saved its own
 	applySizes();
 	applyModified();
+	applyRowButtons();
 	if (ToolbarTools::instance())
 		ToolbarTools::instance()->refresh(); // and this window follows
 	else
@@ -670,5 +728,15 @@ bool SettingsWindow::event(QEvent* event)
 {
 	if (event->type() == QEvent::WindowActivate && _search)
 		load();
+	if (event->type() == QEvent::ShortcutOverride)
+	{
+		// Goes through the pages here. Otherwise Notepad++ takes it and switches the document behind this window.
+		const auto* key = static_cast<QKeyEvent*>(event);
+		if ((key->key() == Qt::Key_Tab || key->key() == Qt::Key_Backtab) && (key->modifiers() & Qt::ControlModifier))
+		{
+			event->accept();
+			return true;
+		}
+	}
 	return QDialog::event(event);
 }
