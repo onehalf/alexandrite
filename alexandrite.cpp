@@ -968,7 +968,7 @@ namespace
 				font.setPixelSize(QFontInfo(font).pixelSize());
 				painter->setFont(font);
 			}
-			painter->setPen(status == Status::modified ? modifiedColour() : colours().text);
+			painter->setPen(status == Status::modified ? colours().modified : colours().text); // the chosen colour is for the square only
 			painter->drawText(text, Qt::AlignLeft | Qt::AlignVCenter | Qt::TextSingleLine, tab->fontMetrics.elidedText(name, Qt::ElideMiddle, text.width()));
 			painter->restore();
 

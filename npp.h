@@ -82,7 +82,7 @@ bool hasLargeIcons();                   // Notepad++ is set to large toolbar ico
 void applySizes();                      // reads the sizes again and shows them at once
 bool hasThemeTools();
 
-// The name and the square of an unsaved file. Kept as #rrggbb; without it the orange that suits the theme.
+// The square of an unsaved file; its name keeps the orange of the theme. Kept as #rrggbb; without it the orange that suits the theme.
 constexpr char modifiedColourKey[] = "Tabs/modifiedColor";
 QColor modifiedColour();
 void applyModifiedColour();             // reads the setting again and shows it at once

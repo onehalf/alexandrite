@@ -284,6 +284,13 @@ namespace
 			const QRect tab = tabs()->tabRect(0);
 			return image.pixelColor((QPointF(tab.center().x(), tab.top() + 3) * image.devicePixelRatio()).toPoint());
 		};
+		const auto name = []() // the part of the tab with the text, without the square above it
+		{
+			const QImage image = tabs()->grab().toImage();
+			const QRect tab = tabs()->tabRect(0).adjusted(0, 9, 0, 0);
+			const qreal scale = image.devicePixelRatio();
+			return image.copy(QRectF(tab.topLeft() * scale, tab.size() * scale).toRect());
+		};
 		const auto choose = [&](const std::function<void(QDialog*)>& steps)
 		{
 			bool wasOpen = false;
@@ -305,9 +312,11 @@ namespace
 		};
 		const auto red = [](QDialog* picker) { QTest::mouseClick(picker->findChild<QWidget*>(QStringLiteral("cells")), Qt::LeftButton, Qt::NoModifier, QPoint(15, 45)); };
 		const QColor orange = square();
+		const QImage orangeName = name();
 		CHECK(orange.red() > orange.green() + 40 && orange.green() > orange.blue() && modified->text() == QStringLiteral("Default"));
 		choose(red);
 		CHECK(square() == QColor(255, 0, 0) && saved("Tabs/modifiedColor").toString() == QStringLiteral("#ff0000") && modified->text() == QStringLiteral("#FF0000"));
+		CHECK(name() == orangeName); // only the square changes
 		picture(QStringLiteral("modified"));
 		choose([&](QDialog* picker) { press(picker, QStringLiteral("Cancel")); });
 		CHECK(square() == QColor(255, 0, 0));

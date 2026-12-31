@@ -309,8 +309,8 @@ QWidget* SettingsWindow::textPage()
 	form->addRow(QStringLiteral("Text size"), sizeRow(tabFontKey, Sizes::minTabFont, Sizes::maxTabFont, QStringLiteral(" %"), QStringLiteral("Tab text size"), _tabPoints));
 	_modified = new QPushButton;
 	_modified->setObjectName(QStringLiteral("modifiedColour"));
-	_modified->setAccessibleName(QStringLiteral("Color of unsaved files"));
-	_modified->setToolTip(QStringLiteral("The name and the small square on the tab of an unsaved file.\nDefault is an orange that suits the theme."));
+	_modified->setAccessibleName(QStringLiteral("Color of the square of unsaved files"));
+	_modified->setToolTip(QStringLiteral("The small square on the tab of an unsaved file. The name keeps its color.\nDefault is an orange that suits the theme."));
 	_modified->setAutoDefault(false);
 	_modified->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
 	connect(_modified, &QPushButton::clicked, this, [this]()

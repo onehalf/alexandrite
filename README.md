@@ -24,7 +24,7 @@ theme, and it lets you try themes and fonts just by pointing at them. It is a pl
 ![Alexandrite tabs: even widths in shades of the editor background, the active tab open to the text, the modified file in orange, a red strip on one tab](docs/after.png)
 
 - The active tab opens into the text, with no line between them.
-- Unsaved files have an orange name and a small orange square. You can [choose another colour](#settings).
+- Unsaved files have an orange name and a small orange square. You can [choose another colour for the square](#settings).
 - A coloured tab gets a strip along the top instead of a tint all over.
 - Every shade is worked out from the theme's background, and the text on it is adjusted to stay readable, on light
   themes too.
@@ -133,7 +133,7 @@ change shows at once. **Undo Changes** goes back to how things were when you ope
 - **Toolbar buttons:** untick the ones you never use, or right-click one on the toolbar and hide it there.
 - **New buttons:** type part of any menu command, macro or Run entry, and press Enter. Its initials become the icon.
 - **Sizes:** toolbar icons, tab width, tab text and menu text. The icon size applies when Notepad++ is set to large icons.
-- **Unsaved files:** any colour for their name and square, on the second page.
+- **Unsaved files:** any colour for their square, on the second page.
 - **The gem** can be hidden too. The shortcut and the menu entry stay.
 
 <details>
