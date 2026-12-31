@@ -154,7 +154,7 @@ Qt loads a style from a plugin when `QT_STYLE_OVERRIDE` names it. The launcher s
 | [`toolbar.cpp`](toolbar.cpp) | Hides and adds toolbar buttons, and paints the gem. |
 | [`window.cpp`](window.cpp) | The settings window. |
 | [`themes.cpp`](themes.cpp) | The tools beside the theme list. Compiled against Notepad++'s own headers. It compares build IDs first and stays off in any other build. |
-| [`install.sh`](install.sh) | Builds and installs. The version of the Qt port is pinned to [`4426d67`](https://github.com/onehalf/notepad-plus-plus/commit/4426d67), the one this release was tested with. |
+| [`install.sh`](install.sh) | Builds and installs. The version of the Qt port is pinned to [`3641e07`](https://github.com/onehalf/notepad-plus-plus/commit/3641e07), the one this release was tested with. |
 
 If an update of Notepad++ renames something that Alexandrite looks for, that feature stops and Notepad++ goes back to
 its own look there.

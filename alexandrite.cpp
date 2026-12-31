@@ -581,13 +581,11 @@ namespace
 		}
 	}
 
-	constexpr char originalFontProperty[] = "alexandriteOriginalFont";
-
 	void applyTabFont(QTabBar* bar)
 	{
-		if (!bar->property(originalFontProperty).isValid())
-			bar->setProperty(originalFontProperty, bar->font());
-		bar->setFont(tabFont(bar->property(originalFontProperty).value<QFont>(), sizes().tabFontPercent));
+		const QFont font = tabFont(QApplication::font(bar), sizes().tabFontPercent); // not the bar's, which Notepad++ changes for "Reduce"
+		if (bar->font() != font)
+			bar->setFont(font);
 	}
 
 	// Paints in device pixels, so that lines are one sharp pixel also at a scale of 1.25
@@ -713,6 +711,8 @@ namespace
 				PlainTabBar::paint(static_cast<QTabBar*>(object), static_cast<QPaintEvent*>(event));
 				return true;
 			}
+			if (event->type() == QEvent::FontChange && docBar(qobject_cast<QWidget*>(object)))
+				applyTabFont(static_cast<QTabBar*>(object));
 			const bool isRightPress = event->type() == QEvent::MouseButtonPress && static_cast<QMouseEvent*>(event)->button() == Qt::RightButton;
 			const bool isMouseMenu = event->type() == QEvent::ContextMenu && static_cast<QContextMenuEvent*>(event)->reason() == QContextMenuEvent::Mouse;
 			if ((isRightPress || isMouseMenu) && !TabMenu::isOpen() && docBar(qobject_cast<QWidget*>(object)))

@@ -249,6 +249,16 @@ namespace
 		CHECK(tabs()->font().pointSizeF() > points);
 		spin(QStringLiteral("Tab text size"))->setValue(100);
 		CHECK(tabs()->font().pointSizeF() == points);
+		int& status = NppParameters::getInstance().getNppGUI()._tabStatus; // "Reduce" in Preferences has a font of its own
+		const int before = status, height = tabs()->height();
+		status &= ~TAB_REDUCE;
+		::SendMessage(nppMainWindow(), NPPM_INTERNAL_REDUCETABBAR, 0, 0);
+		QTest::qWait(30);
+		CHECK(tabs()->font().pointSizeF() == points && !tabs()->font().bold() && tabs()->height() > height);
+		status = before;
+		::SendMessage(nppMainWindow(), NPPM_INTERNAL_REDUCETABBAR, 0, 0);
+		QTest::qWait(30);
+		CHECK(tabs()->font().pointSizeF() == points && tabs()->height() == height);
 		QSpinBox* menuFont = nullptr;
 		for (QSpinBox* found : window()->findChildren<QSpinBox*>())
 			if (!found->specialValueText().isEmpty()) menuFont = found;

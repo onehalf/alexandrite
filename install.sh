@@ -5,7 +5,7 @@ set -eu
 
 # The Qt port with fixes that it does not have yet, in the state that this version of Alexandrite was tested with
 npp_url=https://github.com/onehalf/notepad-plus-plus.git
-npp_commit=4426d67eee58a97d2bea11e60205bede5f2615ba
+npp_commit=3641e078f6eb4f90b7b0aad94e688d6dca6f2722
 
 here=$(dirname "$(readlink -f "$0")")
 prefix=${PREFIX:-$HOME/.local}
