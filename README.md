@@ -26,6 +26,7 @@ theme, and it lets you try themes and fonts just by pointing at them. It is a pl
 - The active tab opens into the text, with no line between them.
 - Unsaved files have an orange name and a small orange square. You can [choose another colour and place for the square](#settings).
 - A coloured tab gets a strip along the top instead of a tint all over.
+- ＋ ▼ ✕ (new file, list of open files, close) are at the right end of the tabs instead of in the menu bar. With two views each has its own.
 - Every shade is worked out from the theme's background, and the text on it is adjusted to stay readable, on light
   themes too.
 

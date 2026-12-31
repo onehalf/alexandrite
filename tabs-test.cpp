@@ -14,6 +14,7 @@
 #include <QContextMenuEvent>
 #include <QDialog>
 #include <QMenu>
+#include <QMenuBar>
 #include <QSettings>
 #include <QTabBar>
 #include <QTest>
@@ -282,6 +283,112 @@ namespace
 		QTest::qWait(50);
 	}
 
+	QWidget* rowButton(const char* name, bool isSub = false)
+	{
+		return bar(isSub)->parentWidget()->findChild<QWidget*>(QLatin1String(name));
+	}
+
+	// How many of "+", "v" and "X" the menu bar shows
+	int inMenuBar()
+	{
+		int count = 0;
+		for (const QAction* action : nppMainWindow()->findChild<QMenuBar*>()->actions())
+			count += action->isVisible() && action->text().size() == 1 && QStringLiteral("\uFF0B\u25BC\u2715").contains(action->text());
+		return count;
+	}
+
+	// At the right end of the tabs, or in the menu bar when there is no such row
+	void rowButtons()
+	{
+		if (isColumn)
+		{
+			CHECK(inMenuBar() == 3 && (!rowButton("rowNew") || !rowButton("rowNew")->isVisible()));
+			return;
+		}
+		QWidget *add = rowButton("rowNew"), *list = rowButton("rowList"), *close = rowButton("rowClose");
+		NEED(add && list && close && add->isVisible() && list->isVisible() && close->isVisible());
+		CHECK(inMenuBar() == 0);
+		const auto left = [](const QWidget* w) { return w->mapTo(nppMainWindow(), QPoint(0, 0)).x(); };
+		CHECK(left(add) == left(bar()) + bar()->width() && left(add) < left(list) && left(list) < left(close));
+		CHECK(left(close) + close->width() == left(bar()->parentWidget()) + bar()->parentWidget()->width());
+		CHECK(add->height() == bar()->height() && add->mapTo(nppMainWindow(), QPoint(0, 0)).y() == bar()->mapTo(nppMainWindow(), QPoint(0, 0)).y());
+		picture(QStringLiteral("row"));
+
+		const int count = bar()->count();
+		const QString before = current();
+		QTest::mouseClick(add, Qt::LeftButton);
+		QTest::qWait(50);
+		CHECK(bar()->count() == count + 1 && current() != before);
+		QTest::mouseClick(close, Qt::LeftButton);
+		QTest::qWait(50);
+		CHECK(bar()->count() == count);
+		activate(before);
+
+		const auto listed = [](QWidget* button)
+		{
+			int entries = 0;
+			QTimer::singleShot(100, nppMainWindow(), [&]()
+			{
+				auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+				if (!menu) return;
+				for (const QAction* action : menu->actions()) entries += action->isVisible() && action->isEnabled();
+				picture(QStringLiteral("row-list"));
+				menu->close();
+			});
+			QTest::mouseClick(button, Qt::LeftButton);
+			QTest::qWait(150);
+			return entries;
+		};
+		CHECK(listed(list) == count);
+
+		// Each view has its own, which work there although the other view has the focus
+		send(WM_COMMAND, IDM_FILE_NEW);
+		send(WM_COMMAND, IDM_VIEW_GOTO_ANOTHER_VIEW);
+		QTest::qWait(100);
+		NEED(bar(true)->isVisible() && rowButton("rowClose", true) && rowButton("rowClose", true)->isVisible());
+		picture(QStringLiteral("row-two-views"));
+		activate(before);
+		CHECK(send(NPPM_GETCURRENTVIEW) == 0 && listed(rowButton("rowList", true)) == 1);
+		activate(before);
+		QTest::mouseClick(rowButton("rowNew", true), Qt::LeftButton);
+		QTest::qWait(50);
+		CHECK(bar(true)->count() == 2 && bar()->count() == count);
+		for (int i = 0; i < 2; ++i)
+		{
+			activate(before);
+			QTest::mouseClick(rowButton("rowClose", true), Qt::LeftButton);
+			QTest::qWait(100);
+		}
+		CHECK(!bar(true)->isVisible() && bar()->count() == count);
+		activate(before);
+
+		// Hidden and vertical tabs, and back
+		int& status = NppParameters::getInstance().getNppGUI()._tabStatus;
+		for (const int change : { TAB_HIDE, TAB_VERTICAL })
+		{
+			const auto apply = [change](bool isOn) // the second message tells whether to hide them
+			{
+				if (change == TAB_HIDE) send(NPPM_HIDETABBAR, 0, isOn);
+				else send(NPPM_INTERNAL_VERTICALTABBAR);
+				QTest::qWait(100);
+			};
+			if (change == TAB_VERTICAL) status |= change;
+			apply(true);
+			CHECK(inMenuBar() == 3 && !close->isVisible());
+			if (change == TAB_VERTICAL) status &= ~change;
+			apply(false);
+			CHECK(inMenuBar() == 0 && close->isVisible());
+		}
+
+		// Filled in again by Notepad++
+		QMenuBar* menuBar = nppMainWindow()->findChild<QMenuBar*>();
+		const QList<QAction*> actions = menuBar->actions();
+		menuBar->clear();
+		menuBar->addActions(actions);
+		QTest::qWait(50);
+		CHECK(inMenuBar() == 0 && close->isVisible());
+	}
+
 	void run()
 	{
 		NEED(bar() && bar(true) && bar()->count() == 14);
@@ -302,6 +409,7 @@ namespace
 			CHECK(pixel(nppMainWindow(), edge) == pixel(nppMainWindow(), edge - QPoint(1, 0))); // no line between the active tab and the text
 			std::printf("next to the active tab: %s, margin %s\n", qPrintable(pixel(nppMainWindow(), edge).name()), qPrintable(text.name()));
 		}
+		rowButtons();
 		const QString last = QStringLiteral("f14.txt");
 		activate(last);
 		NEED(current() == last && scroll() < 0);
@@ -370,6 +478,12 @@ namespace
 		bufferOf(unsaved)->setDirty(false);
 		CHECK(rightClick(QStringLiteral("f5.txt"), IDM_FILE_CLOSEALL_BUT_CURRENT));
 		CHECK(bar()->count() == 1 && current() == QStringLiteral("f5.txt"));
+
+		// Preferences > General: without the shortcuts of the menu bar
+		NppParameters::getInstance().getNppGUI()._hideMenuRightShortcuts = true;
+		send(NPPM_INTERNAL_HIDEMENURIGHTSHORTCUTS);
+		QTest::qWait(50);
+		CHECK(inMenuBar() == 0 && (!rowButton("rowClose") || !rowButton("rowClose")->isVisible()));
 	}
 
 	void start()

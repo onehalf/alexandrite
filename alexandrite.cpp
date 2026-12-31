@@ -9,6 +9,7 @@
 #include "toolbar.h"
 
 #include <QApplication>
+#include <QBoxLayout>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QCoreApplication>
@@ -64,6 +65,7 @@ namespace
 	constexpr int squareSize = 5;
 	constexpr int squareRoom = squareSize + 4; // before a name
 	constexpr int closeSquareSize = 7; // in place of the X, which is 8
+	constexpr int rowButtonWidth = 24;
 
 	const QColor cXBackOver(0xB2, 0x47, 0x47);
 	const QColor cXBorderOver(0x5B, 0x24, 0x24);
@@ -672,6 +674,174 @@ namespace
 		return status;
 	}
 
+	void paintRowButton(QPainter* painter, const QRect& rect, char16_t sign, bool isOver);
+
+	// The "+", "v" and "X" that Notepad++ has at the end of its menu bar, at the right end of the tabs instead. With two
+	// views each has its own, which work on that view. Vertical or hidden tabs leave them in the menu bar.
+	class RowButtons final : public QWidget
+	{
+	public:
+		static constexpr char16_t newSign = 0xFF0B, listSign = 0x25BC, closeSign = 0x2715;
+
+		static void sync()
+		{
+			const auto* window = qobject_cast<const QMainWindow*>(nppWindow());
+			auto* menuBar = window ? window->findChild<QMenuBar*>() : nullptr;
+			if (!menuBar)
+				return;
+
+			// Preferences can have removed them
+			QList<QAction*> entries;
+			const QList<QAction*> actions = menuBar->actions();
+			for (QAction* action : actions)
+			{
+				const QString text = action->text();
+				if (text.size() == 1 && (text[0] == newSign || text[0] == listSign || text[0] == closeSign))
+					entries.append(action);
+			}
+
+			bool isInRow = false;
+			const QList<QTabBar*> bars = window->findChildren<QTabBar*>();
+			for (QTabBar* bar : bars)
+			{
+				if (!docBar(bar))
+					continue;
+				const bool isWanted = !entries.isEmpty() && !isColumn(bar) && !bar->isHidden();
+				RowButtons* buttons = of(bar);
+				if (!buttons && isWanted)
+					buttons = addTo(bar);
+				if (!buttons)
+					continue;
+				buttons->fill(entries);
+				buttons->setVisible(isWanted);
+				isInRow = isInRow || (isWanted && bar->isVisibleTo(window));
+			}
+			for (QAction* entry : std::as_const(entries))
+				entry->setVisible(!isInRow);
+		}
+
+		static void syncLater()
+		{
+			static QPointer<QTimer> timer;
+			if (!timer)
+			{
+				timer = new QTimer(qApp);
+				timer->setSingleShot(true);
+				connect(timer, &QTimer::timeout, qApp, [] { sync(); });
+			}
+			timer->start(0);
+		}
+
+	private:
+		class Button final : public QToolButton
+		{
+		public:
+			Button(char16_t sign, QTabBar* bar, QWidget* parent) : QToolButton(parent), _sign(sign), _bar(bar)
+			{
+				const QString name = sign == newSign ? QStringLiteral("New") : sign == listSign ? QStringLiteral("Open documents") : QStringLiteral("Close");
+				setObjectName(sign == newSign ? QStringLiteral("rowNew") : sign == listSign ? QStringLiteral("rowList") : QStringLiteral("rowClose"));
+				setToolTip(name);
+				setAccessibleName(name);
+				setFocusPolicy(Qt::NoFocus);
+				setContextMenuPolicy(Qt::PreventContextMenu);
+				setPopupMode(QToolButton::InstantPopup);
+				setAttribute(Qt::WA_Hover);
+				setFixedWidth(rowButtonWidth);
+				setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Ignored); // as high as the tabs
+				if (sign != listSign)
+				{
+					connect(this, &QToolButton::clicked, this, [this]()
+					{
+						activateView();
+						askNpp(WM_COMMAND, _sign == newSign ? IDM_FILE_NEW : IDM_FILE_CLOSE, 0, 0);
+					});
+				}
+			}
+			char16_t sign() const { return _sign; }
+			QSize sizeHint() const override { return { rowButtonWidth, 0 }; }
+			QSize minimumSizeHint() const override { return sizeHint(); }
+
+		protected:
+			void mousePressEvent(QMouseEvent* event) override
+			{
+				if (_sign == listSign && event->button() == Qt::LeftButton)
+					activateView(); // Notepad++ lists the documents of the current view
+				QToolButton::mousePressEvent(event);
+			}
+			void paintEvent(QPaintEvent*) override
+			{
+				QPainter painter(this);
+				paintRowButton(&painter, rect(), _sign, underMouse() || isDown());
+			}
+
+		private:
+			static constexpr unsigned int WM_COMMAND = 0x0111;
+			static constexpr int IDM_FILE_NEW = 41001;
+			static constexpr int IDM_FILE_CLOSE = 41003;
+
+			void activateView() const
+			{
+				const int view = _bar && _bar->objectName() == QLatin1String("subTabBar") ? 1 : 0;
+				if (_bar && _bar->currentIndex() >= 0 && askNpp(NPPM_GETCURRENTVIEW, 0, 0, view) != view)
+					askNpp(NPPM_ACTIVATEDOC, view, _bar->currentIndex(), 0);
+			}
+
+			char16_t _sign;
+			QPointer<QTabBar> _bar;
+		};
+
+		static RowButtons* of(const QTabBar* bar)
+		{
+			return static_cast<RowButtons*>(bar->parentWidget()->findChild<QWidget*>(QLatin1String(rowName), Qt::FindDirectChildrenOnly));
+		}
+
+		// Notepad++ has the tabs and the text in a box. The tabs stay in it, but in a row with the buttons.
+		static RowButtons* addTo(QTabBar* bar)
+		{
+			auto* box = qobject_cast<QBoxLayout*>(bar->parentWidget()->layout());
+			const int index = box ? box->indexOf(bar) : -1;
+			if (index < 0)
+				return nullptr;
+			auto* buttons = new RowButtons(bar);
+			auto* row = new QHBoxLayout;
+			row->setContentsMargins(0, 0, 0, 0);
+			row->setSpacing(0);
+			box->removeWidget(bar);
+			row->addWidget(bar, 1);
+			row->addWidget(buttons);
+			box->insertLayout(index, row);
+			return buttons;
+		}
+
+		explicit RowButtons(QTabBar* bar) : QWidget(bar->parentWidget())
+		{
+			setObjectName(QLatin1String(rowName));
+			setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Ignored);
+			auto* layout = new QHBoxLayout(this);
+			layout->setContentsMargins(0, 0, 0, 0);
+			layout->setSpacing(0);
+			for (const char16_t sign : { newSign, listSign, closeSign })
+			{
+				_buttons.append(new Button(sign, bar, this));
+				layout->addWidget(_buttons.last());
+			}
+		}
+
+		void fill(const QList<QAction*>& entries)
+		{
+			for (Button* button : std::as_const(_buttons))
+			{
+				const auto entry = std::find_if(entries.begin(), entries.end(), [button](const QAction* action) { return action->text()[0] == button->sign(); });
+				button->setVisible(entry != entries.end());
+				if (entry != entries.end() && (*entry)->menu() && button->menu() != (*entry)->menu())
+					button->setMenu((*entry)->menu());
+			}
+		}
+
+		static constexpr char rowName[] = "alexandriteRowButtons";
+		QList<Button*> _buttons;
+	};
+
 	class AlexandriteStyle final : public QProxyStyle
 	{
 		Q_OBJECT
@@ -707,6 +877,11 @@ namespace
 			}
 			if (auto* menu = qobject_cast<QMenu*>(widget))
 				connect(menu, &QMenu::aboutToShow, this, &AlexandriteStyle::prepareMenu, Qt::UniqueConnection);
+			if (qobject_cast<QMenuBar*>(widget))
+			{
+				widget->installEventFilter(this);
+				RowButtons::syncLater();
+			}
 			if (qobject_cast<QTabBar*>(widget))
 			{
 				widget->setAttribute(Qt::WA_Hover); // Fusion does not ask for it, and Qt then never tells which tab is under the mouse
@@ -723,7 +898,7 @@ namespace
 				disconnect(toolbar, &QToolBar::iconSizeChanged, this, nullptr);
 			if (auto* menu = qobject_cast<QMenu*>(widget))
 				disconnect(menu, &QMenu::aboutToShow, this, nullptr);
-			if (qobject_cast<QTabBar*>(widget))
+			if (qobject_cast<QTabBar*>(widget) || qobject_cast<QMenuBar*>(widget))
 				widget->removeEventFilter(this);
 			QProxyStyle::unpolish(widget);
 		}
@@ -731,6 +906,11 @@ namespace
 		// Qt does not tell the bar that the mouse left it while a menu was open, so its tab would stay lit
 		bool eventFilter(QObject* object, QEvent* event) override
 		{
+			if ((event->type() == QEvent::ActionAdded || event->type() == QEvent::ActionRemoved) && qobject_cast<QMenuBar*>(object))
+				RowButtons::syncLater(); // Notepad++ fills its menu bar in again now and then
+			// Turning the tabs upright and back tells only of the new size
+			if ((event->type() == QEvent::Show || event->type() == QEvent::Hide || event->type() == QEvent::Resize) && docBar(qobject_cast<QWidget*>(object)))
+				RowButtons::syncLater();
 			if (event->type() == QEvent::Paint && docBar(qobject_cast<QWidget*>(object)))
 			{
 				PlainTabBar::paint(static_cast<QTabBar*>(object), static_cast<QPaintEvent*>(event));
@@ -917,6 +1097,42 @@ namespace
 			}
 			if (chosenPlace() != SquarePlace::closeButton || !isOver)
 				drawSquare(painter, rect, rect.left() + left, strip.isValid() && !isInColumn, backOf(false, isOver));
+		}
+
+		static void drawRowButton(QPainter* painter, const QRect& rect, char16_t sign, bool isOver)
+		{
+			{
+				DevicePixels device(painter);
+				const QRect r = device.map(rect);
+				painter->fillRect(r, colours().back);
+				painter->fillRect(textEdge(r, false), colours().borderActive);
+				const QColor colour = isOver ? colours().arrowOver : colours().x;
+				const int half = qRound(4 * device.scale());
+				const QPoint c = r.center();
+				if (sign == RowButtons::newSign)
+				{
+					const int line = qMax(1, static_cast<int>(1.5 * device.scale()));
+					const int length = 2 * half + line % 2;
+					const auto from = [](int centre, int size) { return centre - size / 2; };
+					painter->fillRect(from(c.x(), length), from(c.y(), line), length, line, colour);
+					painter->fillRect(from(c.x(), line), from(c.y(), length), line, length, colour);
+				}
+				else if (sign == RowButtons::listSign)
+				{
+					painter->setRenderHint(QPainter::Antialiasing);
+					painter->setPen(Qt::NoPen);
+					painter->setBrush(colour);
+					const QPointF middle = QRectF(r).center();
+					painter->drawPolygon(QPolygonF({ middle + QPointF(-half, -half / 2.0), middle + QPointF(half, -half / 2.0), middle + QPointF(0, half / 2.0) }));
+				}
+			}
+			if (sign == RowButtons::closeSign) // the same as on a tab
+			{
+				QStyleOption close;
+				close.rect = QRect(QPoint(rect.center().x() + 1 - closeSize / 2, rect.center().y() + 1 - closeSize / 2), QSize(closeSize, closeSize));
+				close.state = isOver ? State_Enabled | State_Raised : State_Enabled;
+				drawClose(&close, painter);
+			}
 		}
 
 	private:
@@ -1138,6 +1354,8 @@ namespace
 				painter->drawPolygon(QPolygonF({ c + QPointF(-w, -h), c + QPointF(w, 0), c + QPointF(-w, h) }));
 		}
 	};
+
+	void paintRowButton(QPainter* painter, const QRect& rect, char16_t sign, bool isOver) { AlexandriteStyle::drawRowButton(painter, rect, sign, isOver); }
 
 	class AlexandritePlugin final : public QStylePlugin
 	{
